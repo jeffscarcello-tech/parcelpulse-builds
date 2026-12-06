@@ -1,7 +1,7 @@
 // ParcelPulse site Worker (loader) — serves the app installed in D1 by parcelpulse-updater,
 // reads order and shipping emails that Gmail forwards to INBOX_ADDRESS, and keeps your orders.
 // Settings you might change are right here:
-const LOADER = 'l4';
+const LOADER = 'l5';
 const INBOX_ADDRESS = 'parcels@shotpulse.app';            // Gmail forwards order emails here (Cloudflare Email Routing → this Worker)
 const SUMMARY_FROM = 'parcels@shotpulse.app';             // morning email comes from here…
 const SUMMARY_HOUR = 6;                                   // morning email after this local hour (only when something is happening)
@@ -304,6 +304,45 @@ async function adminInstall(request, env) {
   return res('Installed ' + b.build + ' (GitHub updates continue to install newer builds)', 'text/plain');
 }
 
+
+/* ---------- Canada Post tracking: one-off probe (remove after the real lookup is built) ---------- */
+async function cpProbe(env, pin) {
+  const out = { at: Date.now(), pin, tries: [] };
+  const hosts = ['https://api.canadapost-postescanada.ca/prod/devportal-portaildesdeveloppeurs/oauth2/token', 'https://api.canadapost-postescanada.ca/oauth2/token', 'https://api.canadapost-postescanada.ca/prod/oauth2/token', 'https://api.canadapost-postescanada.ca/prod/devportal-portaildesdeveloppeurs/oauth2/v1/token'];
+  let tok = null;
+  for (const u of hosts) {
+    for (const mode of ['form', 'basic']) {
+      try {
+        const h = { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' };
+        const b = new URLSearchParams({ grant_type: 'client_credentials', scope: 'merchant' });
+        if (mode === 'form') { b.set('client_id', env.CP_KEY); b.set('client_secret', env.CP_SECRET); } else h.authorization = 'Basic ' + btoa(env.CP_KEY + ':' + env.CP_SECRET);
+        const r = await fetch(u, { method: 'POST', headers: h, body: b });
+        const t = await r.text();
+        let j = null; try { j = JSON.parse(t); } catch (e) {}
+        out.tries.push({ u, mode, s: r.status, body: (j && j.access_token ? JSON.stringify(Object.assign({}, j, { access_token: '…' + j.access_token.length })) : t).slice(0, 400) });
+        if (j && j.access_token) { tok = j.access_token; out.tokenUrl = u; out.mode = mode; break; }
+      } catch (e) { out.tries.push({ u, mode, err: String(e).slice(0, 200) }); }
+    }
+    if (tok) break;
+  }
+  if (tok) {
+    const base = 'https://api.canadapost-postescanada.ca/prod/devportal-portaildesdeveloppeurs/tracking/v1/pins/' + encodeURIComponent(pin);
+    out.calls = [];
+    for (const kind of ['summaries', 'details']) {
+      for (const acc of ['application/json', 'application/vnd.cpc.track-v2+json']) {
+        try {
+          const r = await fetch(base + '/' + kind, { headers: { authorization: 'Bearer ' + tok, accept: acc, 'content-type': acc, 'accept-language': 'en-CA' } });
+          const t = await r.text();
+          out.calls.push({ kind, acc, s: r.status, ct: r.headers.get('content-type'), body: t.slice(0, 6000) });
+          if (r.ok) break;
+        } catch (e) { out.calls.push({ kind, acc, err: String(e).slice(0, 200) }); }
+      }
+    }
+  }
+  await env.DB.prepare("INSERT OR REPLACE INTO appmeta (k, v) VALUES ('cpprobe', ?1)").bind(JSON.stringify(out)).run();
+  return out;
+}
+
 export default {
   async email(message, env, ctx) {
     const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
@@ -316,6 +355,7 @@ export default {
     if (p.startsWith('/api/') && p !== '/api/health') return api(request, env, p.slice(5));
     if (p === '/admin') return request.method === 'POST' ? adminInstall(request, env) : res(ADMIN_PAGE, 'text/html; charset=utf-8');
     const app = await loadApp(env.DB);
+    if (p === '/api/cpprobe') { const t = url.searchParams.get('t') || ''; if (!env.PROBE_TOKEN || t.length < 20 || t !== env.PROBE_TOKEN || !env.CP_KEY) return new Response('no', { status: 404 }); ctx.waitUntil(cpProbe(env, (url.searchParams.get('pin') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 30))); return new Response('started'); }
     if (p === '/api/health') {
       const g = await getMeta(env.DB, 'ghlast').catch(() => null);
       return res(JSON.stringify({ ok: !!app, app: 'parcelpulse', build: app ? app.build : null, label: app ? app.label : null, loader: LOADER, ai: !!env.AI, mailer: !!env.MAILER, key: !!env.APP_KEY, updater: g }, null, 2), 'application/json', { 'Cache-Control': 'no-store' });
