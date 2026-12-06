@@ -522,6 +522,8 @@ let toastT;function toast(msg){const t=$("#toast");t.textContent=msg;t.classList
 let ORD=[],STATS={all:4,per:{},n:0};
 function derive(){const evs=Object.values(S.events);const t=today();ORD=C.buildOrders(evs,S.edits,t);STATS=C.transitStats(ORD);for(const o of ORD){o.exp=C.expectedFor(o,STATS,t)}}
 const isActive=o=>!o.done&&!o.hidden&&!o.stale&&o.kind!=="cancelled";
+/* Arrived parcels stay on the main screen until you tap "Seen it" (or 14 days pass), then move to History */
+const arrivedNew=(o,t)=>o.stage===4&&!o.hidden&&!o.edit.seen&&(!o.deliveredDay||C.diffDays(t||today(),o.deliveredDay)<=14);
 let renderQ=false;function scheduleRender(){if(renderQ)return;renderQ=true;requestAnimationFrame(()=>{renderQ=false;render()})}
 let prevStatus=null;
 function render(){derive();const t=today();
@@ -540,7 +542,7 @@ const HOUSE=`<svg viewBox="0 0 92 100" aria-hidden="true"><ellipse cx="46" cy="9
 function lanePos(o,t){if(o.stage===4)return 96;if(o.kind==="out_for_delivery"||o.kind==="ready_for_pickup")return 82;if(o.stage<=0)return 8;if(o.stage===1)return 27;
  if(o.exp&&o.shippedDay){const span=Math.max(1,C.diffDays(o.exp.day,o.shippedDay));const f=Math.min(1,Math.max(0,C.diffDays(t,o.shippedDay)/span));return Math.round(42+f*30)}return 50}
 let showAllRoad=false;
-function renderRoad(t){const act=ORD.filter(isActive).sort((a,b)=>(a.exp?.day||"9")<(b.exp?.day||"9")?-1:1);const recent=ORD.filter(o=>o.stage===4&&!o.hidden&&o.deliveredDay&&C.diffDays(t,o.deliveredDay)<=1);
+function renderRoad(t){const act=ORD.filter(isActive).sort((a,b)=>(a.exp?.day||"9")<(b.exp?.day||"9")?-1:1);const recent=ORD.filter(o=>arrivedNew(o,t));
  const rows=[...act,...recent];const lim=showAllRoad?rows.length:6;
  let h=`<div class="rows"><div class="stages" aria-hidden="true"><span style="left:0">Ordered</span><span class="mid" style="left:27%">Packed</span><span style="left:52%">On the road</span><span class="mid" style="left:82%">Out today</span><span style="left:100%">Home</span></div>`;
  if(!rows.length)h+=`<div class="emptyroad">${S.mode==="loading"?"Warming up the trucks…":"The road is clear. No packages on the way right now."}</div>`;
@@ -568,8 +570,8 @@ function renderCal(t){if(calY==null){const d=new Date();calY=d.getFullYear();cal
  $("#dlist").innerHTML=list.length?list.map(({o,type})=>`<button type="button" class="drow" data-open="${esc(o.id)}">${illHTML(o.category,o.store||o.name)}<span><b>${esc(o.name)}</b><span>${type==="done"?"Arrived":type==="est"?"Our guess · "+esc(C.LABEL[o.kind]):type==="late"?"Running late · "+esc(C.LABEL[o.kind]):type==="ret"?esc(C.LABEL[o.kind]):esc(C.LABEL[o.kind])}${o.items[0]?" · "+esc(o.items[0].name):""}</span></span></button>`).join(""):`<div class="empty">${list.win?"Inside a delivery window. Could land today.":"Nothing on this day."}</div>`}
 /* cards */
 let tab=ls.get("tab","active"),limit=24;
-const TABS=[["active","On the way"],["check","Needs a check"],["arrived","Arrived"],["returns","Returns"],["all","All"]];
-function inTab(o,k){if(o.hidden&&!$("#showHidden").checked)return false;switch(k){case "active":return !o.done&&!o.stale&&o.kind!=="cancelled";case "check":return !o.done&&!o.hidden&&o.stale&&o.kind!=="cancelled";case "arrived":return o.stage===4;case "returns":return o.isReturn;default:return true}}
+const TABS=[["active","On the way"],["check","Needs a check"],["arrived","History"],["returns","Returns"],["all","All"]];
+function inTab(o,k){if(o.hidden&&!$("#showHidden").checked)return false;switch(k){case "active":return (!o.done&&!o.stale&&o.kind!=="cancelled")||arrivedNew(o);case "check":return !o.done&&!o.hidden&&o.stale&&o.kind!=="cancelled";case "arrived":return o.stage===4&&!arrivedNew(o);case "returns":return o.isReturn;default:return true}}
 function renderTabs(){const counts=Object.fromEntries(TABS.map(([k])=>[k,ORD.filter(o=>inTab(o,k)).length]));if(tab==="check"&&!counts.check)tab="active";
  $("#tabs").innerHTML=TABS.filter(([k])=>k!=="check"||counts.check).map(([k,l])=>`<button type="button" class="tab" data-tab="${k}" aria-pressed="${tab===k}">${l}<span class="c">${counts[k]}</span></button>`).join("")}
 function matches(o,q){if(!q)return true;q=q.toLowerCase();return [o.name,o.store,o.orderNumber,o.carrier,...o.tracking,...o.items.map(i=>i.name),o.note].some(x=>x&&String(x).toLowerCase().includes(q))}
@@ -590,9 +592,9 @@ function cardHTML(o,t){const its=o.items.slice(0,3);const lastEv=o.events[o.even
  <div class="eta">${etaLine(o,t)}</div>
  ${o.stale&&!o.done&&!o.hidden?`<div class="ask">No news for a while. Did it arrive?</div>`:""}
  ${o.note?`<div class="meta">Note: ${esc(o.note)}</div>`:""}
- <div class="cardacts">${!o.done?`<button class="btn small gotit" type="button" data-got="${esc(o.id)}">Got it</button>`:""}${o.stale&&!o.done?`<button class="btn plain small" type="button" data-snooze="${esc(o.id)}">Still waiting</button>`:""}${trackBtn(o)}${gm?`<a class="btn plain small" href="${esc(gm)}" target="_blank" rel="noopener">Email</a>`:""}<button class="btn plain small" type="button" data-open="${esc(o.id)}">Details</button></div></article>`}
+ <div class="cardacts">${!o.done?`<button class="btn small gotit" type="button" data-got="${esc(o.id)}">Got it</button>`:arrivedNew(o,t)?`<button class="btn small gotit" type="button" data-seen="${esc(o.id)}">Seen it ✓</button>`:""}${o.stale&&!o.done?`<button class="btn plain small" type="button" data-snooze="${esc(o.id)}">Still waiting</button>`:""}${trackBtn(o)}${gm?`<a class="btn plain small" href="${esc(gm)}" target="_blank" rel="noopener">Email</a>`:""}<button class="btn plain small" type="button" data-open="${esc(o.id)}">Details</button></div></article>`}
 function renderCards(t){const q=$("#q").value.trim();let list=ORD.filter(o=>inTab(o,tab)&&matches(o,q));
- const key=o=>tab==="arrived"?(o.deliveredDay||""):tab==="active"?(o.exp?.day||"9999"):(o.lastDay||"");
+ const key=o=>tab==="arrived"?(o.deliveredDay||""):tab==="active"?(o.stage===4?"0000":(o.exp?.day||"9999")):(o.lastDay||"");
  list.sort((a,b)=>{const ka=key(a),kb=key(b);return tab==="active"?(ka<kb?-1:ka>kb?1:0):(ka<kb?1:ka>kb?-1:0)});
  const shown=list.slice(0,limit);$("#ordSub").textContent=ORD.length?`${ORD.length} orders and parcels from ${new Set(ORD.map(o=>o.store).filter(Boolean)).size} stores`:"Every order and parcel we found";
  $("#cards").innerHTML=shown.length?shown.map(o=>cardHTML(o,t)).join(""):`<div class="empty">${q?"Nothing matches “"+esc(q)+"”.":tab==="active"?"Nothing on the way right now.":tab==="returns"?"No returns. Nice.":"Nothing here yet."}</div>`;
@@ -624,7 +626,7 @@ function openOrder(id){const o=ORD.find(x=>x.id===id||x.keys.includes(id));if(!o
  <div class="h4">Make it yours</div>
  <form class="form" id="editForm"><div class="two"><div><label for="edName">Nickname</label><input id="edName" value="${esc(o.edit.name||"")}" placeholder="${esc(o.store||"e.g. Ben's skates")}"></div><div><label for="edEta">Expected on</label><input id="edEta" type="date" value="${esc(o.edit.eta||"")}"></div></div>
  <div class="two"><div><label for="edCat">Picture</label><select id="edCat">${C.CATS.map(c=>`<option value="${c}"${c===o.category?" selected":""}>${c[0].toUpperCase()+c.slice(1)}</option>`).join("")}</select></div><div><label for="edNote">Note</label><input id="edNote" value="${esc(o.edit.note||"")}" placeholder="Gift for Emily"></div></div>
- <div class="cardacts"><button class="btn sun" type="submit">Save</button>${o.stage<4&&!o.isReturn?`<button class="btn small gotit" type="button" data-got="${esc(o.id)}">Got it, it's here</button>`:o.manual?`<button class="btn plain small" type="button" data-ungot="${esc(o.id)}">Not received after all</button>`:""}<button class="btn plain small" type="button" data-hide="${esc(o.id)}">${o.hidden?"Show again":"Hide"}</button></div></form>`);
+ <div class="cardacts"><button class="btn sun" type="submit">Save</button>${o.stage<4&&!o.isReturn?`<button class="btn small gotit" type="button" data-got="${esc(o.id)}">Got it, it's here</button>`:o.manual?`<button class="btn plain small" type="button" data-ungot="${esc(o.id)}">Not received after all</button>`:""}${arrivedNew(o,t)?`<button class="btn small gotit" type="button" data-seen="${esc(o.id)}">Seen it ✓, move to History</button>`:o.stage===4&&o.edit.seen?`<button class="btn plain small" type="button" data-unseen="${esc(o.id)}">Put back on main screen</button>`:""}<button class="btn plain small" type="button" data-hide="${esc(o.id)}">${o.hidden?"Show again":"Hide"}</button></div></form>`);
  $("#editForm").onsubmit=e=>{e.preventDefault();saveEdit(o.id,{name:$("#edName").value.trim()||null,eta:$("#edEta").value||null,category:$("#edCat").value===o.category&&!o.edit.category?null:$("#edCat").value,note:$("#edNote").value.trim()||null});closeSheet();toast("Saved")}}
 function openAdd(){openSheet(`<button class="circ x" type="button" data-close aria-label="Close">×</button><h3 id="sheetTitle" style="font-size:28px;margin-bottom:6px">Add a package</h3><p style="margin:0 0 14px;color:var(--muted);font-weight:600">For orders that didn't email you. If a tracking number matches an email later, they join up.</p>
  <form class="form" id="addForm"><div class="two"><div><label for="adStore">Store or sender</label><input id="adStore" required placeholder="Marketplace seller"></div><div><label for="adItem">What is it</label><input id="adItem" placeholder="Goalie pads"></div></div>
@@ -728,9 +730,11 @@ function confetti(){if(matchMedia("(prefers-reduced-motion: reduce)").matches)re
  (function step(){ctx.clearRect(0,0,cv.width,cv.height);for(const p of P){p.vy+=.38;p.vx*=.99;p.x+=p.vx;p.y+=p.vy;p.r+=.2;ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.r);ctx.fillStyle=p.c;ctx.fillRect(-p.s/2,-p.s/4,p.s,p.s/2);ctx.restore()}if(++f<130)requestAnimationFrame(step);else ctx.clearRect(0,0,cv.width,cv.height)})()}
 
 /* ---- events ---- */
-document.addEventListener("click",async e=>{const el=e.target.closest("[data-open],[data-got],[data-ungot],[data-hide],[data-snooze],[data-copy],[data-close],[data-tab],[data-day]");if(!el)return;
+document.addEventListener("click",async e=>{const el=e.target.closest("[data-open],[data-seen],[data-unseen],[data-got],[data-ungot],[data-hide],[data-snooze],[data-copy],[data-close],[data-tab],[data-day]");if(!el)return;
  if(el.dataset.open){openOrder(el.dataset.open)}
- else if(el.dataset.got){const id=el.dataset.got;closeSheet();await saveEdit(id,{received:true,receivedOn:today(),snoozeUntil:null})}
+ else if(el.dataset.seen){closeSheet();await saveEdit(el.dataset.seen,{seen:true});toast("Moved to History")}
+ else if(el.dataset.unseen){closeSheet();await saveEdit(el.dataset.unseen,{seen:null});toast("Back on the main screen")}
+ else if(el.dataset.got){const id=el.dataset.got;closeSheet();await saveEdit(id,{received:true,receivedOn:today(),snoozeUntil:null,seen:true});toast("Nice! Moved to History")}
  else if(el.dataset.ungot){await saveEdit(el.dataset.ungot,{received:null,receivedOn:null});closeSheet();toast("Moved back to on the way")}
  else if(el.dataset.hide){const o=ORD.find(x=>x.id===el.dataset.hide);await saveEdit(el.dataset.hide,{hidden:o&&o.hidden?null:true});closeSheet();toast(o&&o.hidden?"Showing it again":"Hidden. Turn on Show hidden in Settings to see it.")}
  else if(el.dataset.snooze){await saveEdit(el.dataset.snooze,{snoozeUntil:C.addDays(today(),7)});toast("We'll ask again in a week")}

@@ -40,6 +40,16 @@ try:
     # Got it -> saved on server
     pg.click('.card:has-text("Prairie Hockey Shop") [data-got]'); pg.wait_for_timeout(800)
     r = pg.evaluate(f"fetch('/api/data',{{headers:{{'X-PP-Key':'{KEY}'}}}}).then(r=>r.json()).then(j=>Object.values(j.edits).some(e=>e.received))"); ok(r, 'Got it saved to the server')
+    # Seen it -> leaves the main screen, shows in History
+    pg.click('[data-tab=active]'); pg.wait_for_timeout(200)
+    ok(pg.locator('#cards [data-seen]').count() >= 1, 'arrived parcels wait on the main screen with Seen it')
+    sid = pg.get_attribute('#cards [data-seen]>>nth=0', 'data-seen'); n0 = pg.locator('#cards .card').count()
+    pg.click('#cards [data-seen]>>nth=0'); pg.wait_for_timeout(500)
+    ok(pg.locator('#cards .card').count() == n0 - 1 and pg.locator(f'#cards [data-seen="{sid}"]').count() == 0, 'Seen it clears it from the main screen')
+    pg.click('[data-tab=arrived]'); pg.wait_for_timeout(200)
+    ok('History' in pg.inner_text('#tabs') and pg.locator('#cards .card').count() >= 1, 'it shows in History')
+    r = pg.evaluate(f"fetch('/api/data',{{headers:{{'X-PP-Key':'{KEY}'}}}}).then(r=>r.json()).then(j=>Object.values(j.edits).some(e=>e.seen))"); ok(r, 'Seen it saved to the server')
+    pg.screenshot(path=SHOTS + '/history.png'); pg.click('[data-tab=active]'); pg.wait_for_timeout(200)
     # settings
     pg.click('#setBtn'); pg.wait_for_timeout(500)
     ok(pg.is_visible('#gmailCard'), 'settings open from header')
