@@ -5,7 +5,7 @@ Order and delivery tracker. Gmail forwards order and shipping emails to parcels@
 ## Installed
 | Site | Address | App build | Loader | How to check |
 |---|---|---|---|---|
-| Test | https://parceltest.shotpulse.app | pp-20261205b (v1.1) | l2 | D1 `parcelpulsetest`: `SELECT k, v FROM appmeta WHERE k IN ('ghbuild','ghlast')`; `/api/health` |
+| Test | https://parceltest.shotpulse.app | pp-20261205c (v1.2) | l2 | D1 `parcelpulsetest`: `SELECT k, v FROM appmeta WHERE k IN ('ghbuild','ghlast')`; `/api/health` |
 | Live | not set up yet | — | — | — |
 
 ## Done
@@ -37,4 +37,4 @@ Order and delivery tracker. Gmail forwards order and shipping emails to parcels@
 Edit `source/` (UI parts in `source/gen/`, then `python3 source/gen/make_index.py`), bump `source/version.json`, `python3 source/build.py`, run `node source/tests/server.test.mjs` and `python3 source/tests/browser/app.py`, copy `dist/app.json`, `dist/build.txt`, `dist/worker.js` to `test/`, push. Check `ghbuild` in D1. Worker changes: deploy from `appmeta.workercode` after checking `workersha` matches the tested file, keeping secrets.
 
 ## Next version numbers
-App: pp-20261206a (1.2). Loader: l3.
+App: pp-20261206a (1.3). Loader: l3.

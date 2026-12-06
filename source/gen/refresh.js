@@ -27,7 +27,7 @@ function renderData(){if(S.me&&S.me.admin===false){document.title=S.me.name+"'s 
  $("#gmFrom").innerHTML=S.me&&S.me.gmail?`Forward from: <b>${esc(S.me.gmail)}</b>`:"";
  $("#sumNote").textContent=S.mailer?"Sent after 6 AM to your Gmail, only when a package is out for delivery, due, ready to pick up, or just arrived.":(S.me&&S.me.admin?"Not available right now.":"Not switched on for you yet. Ask whoever set up ParcelPulse to turn it on.");
  renderPeople();
- $("#verLine").textContent=`Version ${APP_LABEL} (${APP_BUILD})`}
+ $("#verLine").textContent=`Version ${APP_LABEL}`}
 /* People: the main link can add others; each gets a private link and their own list */
 let rmArm={};
 function renderPeople(){const card=$("#peopleCard");const admin=!S.me||S.me.admin!==false;
@@ -58,12 +58,13 @@ let wipeArm=0;$("#wipeBtn").onclick=async()=>{if(Date.now()-wipeArm>4000){wipeAr
 
 /* ---- updates: the server says which build is current ---- */
 const APP_BUILD="__BUILD__",APP_LABEL="__LABEL__";
-async function liveBuild(){const r=await fetch("/api/health?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw new Error("server");const j=await r.json();return j.build}
+let liveLabel="";async function liveBuild(){const r=await fetch("/api/health?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw new Error("server");const j=await r.json();liveLabel=j.label||"";return j.build}
+const verName=(b,l)=>l?"version "+l:"the newest version";
 async function applyUpdate(b){ls.set("updTo",{b,at:Date.now()});try{const reg=await navigator.serviceWorker.getRegistration();if(reg)await Promise.race([reg.update(),new Promise(r=>setTimeout(r,4000))])}catch(e){}try{const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)))}catch(e){}location.reload()}
-$("#updCheck").onclick=async()=>{if(navigator.onLine===false){toast("Check for updates needs a connection");return}$("#updCheck").disabled=true;try{const b=await liveBuild();if(!b||b===APP_BUILD)toast("You have the latest version ("+APP_BUILD+")");else{toast("Updating to "+b+"…");applyUpdate(b)}}catch(e){toast("Could not check right now")}$("#updCheck").disabled=false};
+$("#updCheck").onclick=async()=>{if(navigator.onLine===false){toast("Check for updates needs a connection");return}$("#updCheck").disabled=true;try{const b=await liveBuild();if(!b||b===APP_BUILD)toast("You have the latest version ("+APP_LABEL+")");else{toast("Updating to "+verName(b,liveLabel)+"…");applyUpdate(b)}}catch(e){toast("Could not check right now")}$("#updCheck").disabled=false};
 let lastQuiet=0;
-async function quietUpdateCheck(){if(Date.now()-lastQuiet<8000||navigator.onLine===false)return;lastQuiet=Date.now();try{const b=await liveBuild();if(b&&b!==APP_BUILD&&ls.get("updSeen","")!==b){$("#updTxt").textContent="A new version is ready ("+b+")";$("#upd").classList.add("on");$("#updBtn").onclick=()=>{ls.set("updSeen",b);$("#updBtn").textContent="Updating…";applyUpdate(b)}}}catch(e){}}
-function afterUpdate(){const u=ls.get("updTo",null);if(!u)return;if(u.b===APP_BUILD){ls.set("updTo",null);setTimeout(()=>toast("Updated to "+APP_BUILD),600)}else if(Date.now()-u.at<120000&&!u.retried){u.retried=true;ls.set("updTo",u);setTimeout(()=>applyUpdate(u.b),3000)}else ls.set("updTo",null)}
+async function quietUpdateCheck(){if(Date.now()-lastQuiet<8000||navigator.onLine===false)return;lastQuiet=Date.now();try{const b=await liveBuild();if(b&&b!==APP_BUILD&&ls.get("updSeen","")!==b){$("#updTxt").textContent=liveLabel?"Version "+liveLabel+" is ready":"New version ready";$("#upd").classList.add("on");$("#updBtn").onclick=()=>{ls.set("updSeen",b);$("#updBtn").textContent="Updating";applyUpdate(b)}}}catch(e){}}
+function afterUpdate(){const u=ls.get("updTo",null);if(!u)return;if(u.b===APP_BUILD){ls.set("updTo",null);setTimeout(()=>toast("Updated to version "+APP_LABEL),600)}else if(Date.now()-u.at<120000&&!u.retried){u.retried=true;ls.set("updTo",u);setTimeout(()=>applyUpdate(u.b),3000)}else ls.set("updTo",null)}
 
 /* ---- Report a problem: a short form, then a ready-to-send email ----
    Gmail on iPhone drops line breaks when it sends, so each part starts with a marker (1) 2) •) and still reads in order. */

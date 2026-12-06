@@ -359,9 +359,7 @@ a.btn{text-decoration:none}
 .tog{display:flex;align-items:center;gap:10px;font-weight:800;min-height:44px}
 .tog input{width:24px;height:24px;accent-color:var(--blue)}
 .foot .small{color:var(--muted);font-size:13px;font-weight:600;margin-top:14px}
-.upd{position:fixed;left:50%;transform:translateX(-50%) translateY(150%);bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:55;background:var(--ink);color:var(--bg);border-radius:999px;padding:8px 8px 8px 18px;display:flex;gap:12px;align-items:center;font-weight:800;transition:transform .3s;max-width:calc(100% - 24px);visibility:hidden}
-.upd.on{transform:translateX(-50%) translateY(0);visibility:visible}
-.upd button{min-height:44px}
+.upd{position:fixed;left:12px;right:12px;margin:0 auto;max-width:440px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:55;background:var(--card);color:var(--ink);border:2px solid var(--sun);border-radius:22px;padding:14px 14px 14px 16px;display:flex;gap:12px;align-items:center;box-shadow:0 12px 32px rgba(0,0,0,.35);transform:translateY(160%);transition:transform .3s;visibility:hidden}.upd.on{transform:translateY(0);visibility:visible}.upd .ui{font-size:26px;line-height:1;flex-shrink:0}.upd .ut{flex:1;min-width:0;text-align:left}.upd .ut b{display:block;font-size:17px;font-weight:900;line-height:1.2}.upd .ut span{display:block;font-size:13px;font-weight:700;color:var(--muted);margin-top:2px}.upd button{min-height:44px;flex-shrink:0;white-space:nowrap;padding:0 18px}
 .lock{position:fixed;inset:0;z-index:80;background:var(--blue);color:#fff;display:none;align-items:center;justify-content:center;padding:24px}
 .lock.on{display:flex}
 .lock .box{max-width:420px;width:100%;text-align:center}
@@ -431,7 +429,7 @@ a.btn{text-decoration:none}
   <p class="small" id="footNoteOld" hidden>ParcelPulse reads only the order and shipping emails your Gmail forwards to it, keeps them on your own Cloudflare account, and only opens on phones that have your private link.</p>
 </div>
 </footer>
-<div class="upd" id="upd" role="status"><span id="updTxt">A new version is ready</span><button class="btn sun small" id="updBtn" type="button">Update now</button></div>
+<div class="upd" id="upd" role="status"><span class="ui" aria-hidden="true">✨</span><div class="ut"><b id="updTxt">New version ready</b><span>Takes a second. Your orders stay put.</span></div><button class="btn sun small" id="updBtn" type="button">Update</button></div>
 <div class="lock" id="lock" role="dialog" aria-modal="true" aria-labelledby="lockH"><div class="box">
   <svg viewBox="0 0 64 64" width="72" height="72" aria-hidden="true"><path d="M32 6l24 12v28L32 58 8 46V18z" fill="#ffd23f"/><path d="M8 18l24 12 24-12M32 30v28" fill="none" stroke="#c99a00" stroke-width="3"/><path d="M20 12l24 12v9" fill="none" stroke="#ff4f81" stroke-width="6"/></svg>
   <h2 id="lockH">ParcelPulse</h2>
@@ -666,7 +664,7 @@ function renderData(){if(S.me&&S.me.admin===false){document.title=S.me.name+"'s 
  $("#gmFrom").innerHTML=S.me&&S.me.gmail?`Forward from: <b>${esc(S.me.gmail)}</b>`:"";
  $("#sumNote").textContent=S.mailer?"Sent after 6 AM to your Gmail, only when a package is out for delivery, due, ready to pick up, or just arrived.":(S.me&&S.me.admin?"Not available right now.":"Not switched on for you yet. Ask whoever set up ParcelPulse to turn it on.");
  renderPeople();
- $("#verLine").textContent=`Version ${APP_LABEL} (${APP_BUILD})`}
+ $("#verLine").textContent=`Version ${APP_LABEL}`}
 /* People: the main link can add others; each gets a private link and their own list */
 let rmArm={};
 function renderPeople(){const card=$("#peopleCard");const admin=!S.me||S.me.admin!==false;
@@ -697,12 +695,13 @@ let wipeArm=0;$("#wipeBtn").onclick=async()=>{if(Date.now()-wipeArm>4000){wipeAr
 
 /* ---- updates: the server says which build is current ---- */
 const APP_BUILD="__BUILD__",APP_LABEL="__LABEL__";
-async function liveBuild(){const r=await fetch("/api/health?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw new Error("server");const j=await r.json();return j.build}
+let liveLabel="";async function liveBuild(){const r=await fetch("/api/health?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw new Error("server");const j=await r.json();liveLabel=j.label||"";return j.build}
+const verName=(b,l)=>l?"version "+l:"the newest version";
 async function applyUpdate(b){ls.set("updTo",{b,at:Date.now()});try{const reg=await navigator.serviceWorker.getRegistration();if(reg)await Promise.race([reg.update(),new Promise(r=>setTimeout(r,4000))])}catch(e){}try{const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)))}catch(e){}location.reload()}
-$("#updCheck").onclick=async()=>{if(navigator.onLine===false){toast("Check for updates needs a connection");return}$("#updCheck").disabled=true;try{const b=await liveBuild();if(!b||b===APP_BUILD)toast("You have the latest version ("+APP_BUILD+")");else{toast("Updating to "+b+"…");applyUpdate(b)}}catch(e){toast("Could not check right now")}$("#updCheck").disabled=false};
+$("#updCheck").onclick=async()=>{if(navigator.onLine===false){toast("Check for updates needs a connection");return}$("#updCheck").disabled=true;try{const b=await liveBuild();if(!b||b===APP_BUILD)toast("You have the latest version ("+APP_LABEL+")");else{toast("Updating to "+verName(b,liveLabel)+"…");applyUpdate(b)}}catch(e){toast("Could not check right now")}$("#updCheck").disabled=false};
 let lastQuiet=0;
-async function quietUpdateCheck(){if(Date.now()-lastQuiet<8000||navigator.onLine===false)return;lastQuiet=Date.now();try{const b=await liveBuild();if(b&&b!==APP_BUILD&&ls.get("updSeen","")!==b){$("#updTxt").textContent="A new version is ready ("+b+")";$("#upd").classList.add("on");$("#updBtn").onclick=()=>{ls.set("updSeen",b);$("#updBtn").textContent="Updating…";applyUpdate(b)}}}catch(e){}}
-function afterUpdate(){const u=ls.get("updTo",null);if(!u)return;if(u.b===APP_BUILD){ls.set("updTo",null);setTimeout(()=>toast("Updated to "+APP_BUILD),600)}else if(Date.now()-u.at<120000&&!u.retried){u.retried=true;ls.set("updTo",u);setTimeout(()=>applyUpdate(u.b),3000)}else ls.set("updTo",null)}
+async function quietUpdateCheck(){if(Date.now()-lastQuiet<8000||navigator.onLine===false)return;lastQuiet=Date.now();try{const b=await liveBuild();if(b&&b!==APP_BUILD&&ls.get("updSeen","")!==b){$("#updTxt").textContent=liveLabel?"Version "+liveLabel+" is ready":"New version ready";$("#upd").classList.add("on");$("#updBtn").onclick=()=>{ls.set("updSeen",b);$("#updBtn").textContent="Updating";applyUpdate(b)}}}catch(e){}}
+function afterUpdate(){const u=ls.get("updTo",null);if(!u)return;if(u.b===APP_BUILD){ls.set("updTo",null);setTimeout(()=>toast("Updated to version "+APP_LABEL),600)}else if(Date.now()-u.at<120000&&!u.retried){u.retried=true;ls.set("updTo",u);setTimeout(()=>applyUpdate(u.b),3000)}else ls.set("updTo",null)}
 
 /* ---- Report a problem: a short form, then a ready-to-send email ----
    Gmail on iPhone drops line breaks when it sends, so each part starts with a marker (1) 2) •) and still reads in order. */

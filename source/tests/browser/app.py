@@ -45,7 +45,7 @@ try:
     ok(pg.is_visible('#gmailCard'), 'settings open from header')
     ok('parcels@shotpulse.app' in pg.inner_text('#inboxAddr'), 'inbox address shown')
     ok('No forwarded emails yet' in pg.inner_text('#gmStatus'), 'gmail status before any email')
-    ok('pp-' in pg.inner_text('#verLine'), 'version shown: ' + pg.inner_text('#verLine'))
+    ok(pg.inner_text('#verLine').startswith('Version 1.') and 'pp-' not in pg.inner_text('#verLine'), 'version shown plainly: ' + pg.inner_text('#verLine'))
     pg.click('#updCheck'); pg.wait_for_timeout(700); ok('latest version' in pg.inner_text('#toast'), 'check for updates: latest')
     pg.click('#repBtn'); pg.wait_for_timeout(300); ok(pg.is_visible('#repWhat'), 'report a problem box opens')
     url = pg.evaluate("__PP.reportUrl('a\\nb','c')"); ok(url.startswith('mailto:support@shotpulse.app?subject=ParcelPulse%20problem') and '%0D%0A' in url, 'report email address, subject and line breaks')
@@ -97,7 +97,7 @@ finally:
 # 4) new version banner: serve an older build, then switch server to a newer one
 import shutil
 d = json.load(open(os.path.join(HERE, '..', '..', '..', 'dist', 'app.json')))
-newer = dict(d); newer['build'] = d['build'] + 'x'; open('/tmp/pp_newer.json', 'w').write(json.dumps(newer))
+newer = dict(d); newer['build'] = d['build'] + 'x'; newer['label'] = '9.9'; open('/tmp/pp_newer.json', 'w').write(json.dumps(newer))
 srv, URL = server(8792)
 try:
   with sync_playwright() as p:
@@ -109,7 +109,16 @@ try:
     pg.evaluate("async (t)=>{const f=new FormData();f.append('pw','pw-test');f.append('f',new Blob([t]),'a.json');return (await fetch('/admin',{method:'POST',body:f})).text()}", json.dumps(newer))
     pg.wait_for_timeout(16000)  # loader re-reads D1 every 15 s
     pg.evaluate('__PP.quietUpdateCheck()'); pg.wait_for_timeout(800)
-    ok(pg.is_visible('#upd') and newer['build'] in pg.inner_text('#updTxt'), 'banner: new version ready')
+    ok(pg.is_visible('#upd') and pg.inner_text('#updTxt') == 'Version 9.9 is ready', 'banner: ' + pg.inner_text('#updTxt'))
+    pg.wait_for_timeout(500)
+    g = pg.evaluate('''()=>{const u=document.getElementById('upd').getBoundingClientRect(),bt=document.getElementById('updBtn');return {l:u.left,r:innerWidth-u.right,h:u.height,bo:bt.scrollWidth>bt.clientWidth+1,bh:bt.getBoundingClientRect().height}}''')
+    ok(abs(g['l'] - g['r']) < 2, 'banner centered %s' % g)
+    ok(not g['bo'] and g['bh'] < 60 and g['h'] < 110, 'button fits on one line %s' % g)
+    pg.screenshot(path='/home/claude/pp/shots/upd_phone.png')
+    pg.set_viewport_size({'width': 1280, 'height': 800}); pg.wait_for_timeout(400)
+    g = pg.evaluate('''()=>{const u=document.getElementById('upd').getBoundingClientRect();return {l:u.left,r:innerWidth-u.right,w:u.width}}''')
+    ok(abs(g['l'] - g['r']) < 2 and g['w'] <= 441, 'banner centered on desktop %s' % g)
+    pg.screenshot(path='/home/claude/pp/shots/upd_desktop.png')
     b.close()
 finally:
     srv.terminate()
