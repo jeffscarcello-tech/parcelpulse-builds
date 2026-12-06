@@ -1,7 +1,7 @@
 // ParcelPulse site Worker (loader) — serves the app installed in D1 by parcelpulse-updater,
 // reads order and shipping emails that Gmail forwards to INBOX_ADDRESS, and keeps your orders.
 // Settings you might change are right here:
-const LOADER = 'l1';
+const LOADER = 'l2';
 const INBOX_ADDRESS = 'parcels@shotpulse.app';            // Gmail forwards order emails here (Cloudflare Email Routing → this Worker)
 const SUMMARY_FROM = 'parcels@shotpulse.app';             // morning email comes from here…
 const SUMMARY_HOUR = 6;                                   // morning email after this local hour (only when something is happening)
@@ -9,7 +9,8 @@ const TZ = 'America/Winnipeg';
 const AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const APP_URL = 'https://parceltest.shotpulse.app';
 // Set in Cloudflare, never here: APP_KEY (the key in your phone's link), ADMIN_PASSWORD (manual install page),
-// FORWARDERS (Gmail addresses whose forwarded mail is read, comma-separated), SUMMARY_TO (where the morning email goes; a verified Email Routing address)
+// FORWARDERS (the main person's Gmail, comma-separated), SUMMARY_TO (the main person's morning email; a verified Email Routing address), MAIN_NAME (optional)
+// Other people are added in the app (Settings → People) and kept in the D1 table `people`.
 
 import { parseEmail } from './mime.js';
 import '../core.js';
@@ -32,21 +33,43 @@ async function ensure(db) {
     db.prepare('CREATE TABLE IF NOT EXISTS appmeta (k TEXT PRIMARY KEY, v TEXT NOT NULL)'),
     db.prepare('CREATE TABLE IF NOT EXISTS apppart (ver TEXT NOT NULL, i INTEGER NOT NULL, d TEXT NOT NULL, PRIMARY KEY (ver, i))'),
     db.prepare('CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, date TEXT NOT NULL, data TEXT NOT NULL, updated INTEGER NOT NULL)'),
-    db.prepare('CREATE TABLE IF NOT EXISTS edits (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS edits2 (owner TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY (owner, id))'),
     db.prepare('CREATE TABLE IF NOT EXISTS mail_log (id TEXT PRIMARY KEY, at INTEGER NOT NULL, sender TEXT, subject TEXT, result TEXT)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT NOT NULL, key TEXT NOT NULL, keyhash TEXT NOT NULL UNIQUE, forwarders TEXT NOT NULL, summary_to TEXT, created INTEGER NOT NULL)'),
   ]);
+  /* version 1 had one person: give everything an owner ('me' = the main key) and move the old edits over */
+  for (const t of ['events', 'mail_log']) await db.prepare(`ALTER TABLE ${t} ADD COLUMN owner TEXT NOT NULL DEFAULT 'me'`).run().catch(() => {});
+  const old = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'edits'").first();
+  if (old) { await db.prepare("INSERT OR IGNORE INTO edits2 (owner, id, data, updated) SELECT 'me', id, data, updated FROM edits").run(); await db.prepare('DROP TABLE edits').run(); }
   ready = true;
 }
 const getMeta = async (db, k) => { const r = await db.prepare('SELECT v FROM appmeta WHERE k = ?1').bind(k).first(); if (!r) return null; try { return JSON.parse(r.v); } catch (e) { return r.v; } };
 const setMeta = (db, k, v) => db.prepare('INSERT OR REPLACE INTO appmeta (k, v) VALUES (?1, ?2)').bind(k, JSON.stringify(v)).run();
+/* per-person settings live under '<owner>:<name>'; the main person keeps the plain names from version 1 */
+const ok_ = (o, k) => o === 'me' ? k : o + ':' + k;
+const getM = (db, o, k) => getMeta(db, ok_(o, k)), setM = (db, o, k, v) => setMeta(db, ok_(o, k), v);
 
-/* ---------- who is asking: the phone sends the app key; wrong guesses lock out only that network address ---------- */
+/* ---------- people: 'me' (the main key, APP_KEY) plus anyone the main person adds ---------- */
+async function person(env, id) {
+  if (id === 'me') return { id: 'me', name: env.MAIN_NAME || 'Me', admin: true, forwarders: allowed(env), summaryTo: env.SUMMARY_TO || null };
+  const r = await env.DB.prepare('SELECT id, name, forwarders, summary_to FROM people WHERE id = ?1').bind(id).first();
+  return r ? { id: r.id, name: r.name, admin: false, forwarders: r.forwarders.split(',').filter(Boolean), summaryTo: r.summary_to || null } : null;
+}
+async function owners(env) { const rows = (await env.DB.prepare('SELECT id FROM people').all()).results || []; return ['me', ...rows.map(r => r.id)]; }
+async function ownerForForwarder(env, addr) {
+  if (allowed(env).includes(addr)) return 'me';
+  const rows = (await env.DB.prepare('SELECT id, forwarders FROM people').all()).results || [];
+  const r = rows.find(p => p.forwarders.split(',').includes(addr)); return r ? r.id : null;
+}
+
+/* ---------- who is asking: the phone sends its key; wrong guesses lock out only that network address ---------- */
 async function authed(request, env) {
   const ip = request.headers.get('CF-Connecting-IP') || 'x', hour = Math.floor(Date.now() / 3600000), lk = 'bad:' + ip + ':' + hour;
   const bad = (await getMeta(env.DB, lk)) || 0;
   if (bad >= 20) return { err: json({ error: 'locked', message: 'Too many wrong keys from this network. Try again in an hour.' }, 429) };
   const key = request.headers.get('X-PP-Key') || '';
-  if (env.APP_KEY && same(key, env.APP_KEY)) return { ok: true };
+  if (env.APP_KEY && same(key, env.APP_KEY)) return { owner: 'me' };
+  if (key.length >= 16) { const r = await env.DB.prepare('SELECT id FROM people WHERE keyhash = ?1').bind(await sha('ppkey:' + key)).first(); if (r) return { owner: r.id }; }
   if (key) await setMeta(env.DB, lk, bad + 1);
   return { err: json({ error: 'key', message: 'This phone needs your ParcelPulse link.' }, 401) };
 }
@@ -54,48 +77,80 @@ async function body(request, max) {
   const t = await request.text(); if (t.length > (max || 1500000)) throw new Error('too_big');
   return JSON.parse(t || '{}');
 }
+const GMAIL_RE = /^[a-z0-9._%+-]{1,64}@(gmail\.com|googlemail\.com)$/;
+const linkFor = (request, key) => new URL(request.url).origin + '/#k=' + key;
 
 /* ---------- API ---------- */
 async function api(request, env, op) {
   const db = env.DB; await ensure(db);
   const a = await authed(request, env); if (a.err) return a.err;
+  const o = a.owner, me = await person(env, o);
+  if (!me) return json({ error: 'key', message: 'This link was removed.' }, 401);
   try {
     if (op === 'data' && request.method === 'GET') {
-      const ev = (await db.prepare('SELECT data FROM events ORDER BY date DESC LIMIT 5000').all()).results || [];
-      const ed = (await db.prepare('SELECT id, data FROM edits').all()).results || [];
+      const ev = (await db.prepare('SELECT data FROM events WHERE owner = ?1 ORDER BY date DESC LIMIT 5000').bind(o).all()).results || [];
+      const ed = (await db.prepare('SELECT id, data FROM edits2 WHERE owner = ?1').bind(o).all()).results || [];
       const edits = {}; for (const r of ed) { try { edits[r.id] = JSON.parse(r.data); } catch (e) {} }
-      const log = (await db.prepare('SELECT at, sender, subject, result FROM mail_log ORDER BY at DESC LIMIT 15').all()).results || [];
-      const meta = { lastMail: await getMeta(db, 'lastMail'), mailCount: (await getMeta(db, 'mailCount')) || 0, fwd: await getMeta(db, 'fwd'), summary: (await getMeta(db, 'summary')) !== false, lastSummary: await getMeta(db, 'lastSummary') };
-      return json({ events: ev.map(r => { try { return JSON.parse(r.data); } catch (e) { return null; } }).filter(Boolean), edits, meta, log, inbox: INBOX_ADDRESS, ai: !!env.AI, mailer: !!env.MAILER });
+      const log = (await db.prepare('SELECT at, sender, subject, result FROM mail_log WHERE owner = ?1 ORDER BY at DESC LIMIT 15').bind(o).all()).results || [];
+      const meta = { lastMail: await getM(db, o, 'lastMail'), mailCount: (await getM(db, o, 'mailCount')) || 0, fwd: await getM(db, o, 'fwd'), summary: (await getM(db, o, 'summary')) !== false, lastSummary: await getM(db, o, 'lastSummary') };
+      let people = null;
+      if (me.admin) people = ((await db.prepare('SELECT id, name, key, forwarders, summary_to FROM people ORDER BY created').all()).results || []).map(p => ({ id: p.id, name: p.name, gmail: p.forwarders, link: linkFor(request, p.key), summaryTo: !!p.summary_to }));
+      return json({ events: ev.map(r => { try { return JSON.parse(r.data); } catch (e) { return null; } }).filter(Boolean), edits, meta, log, inbox: INBOX_ADDRESS, ai: !!env.AI, mailer: !!(env.MAILER && me.summaryTo), me: { id: me.id, name: me.name, admin: me.admin, gmail: me.forwarders.join(', ') }, people });
     }
     if (request.method !== 'POST' || op === 'data') return json({ error: 'method' }, 405);
     const b = await body(request);
     if (op === 'edit') {
       if (!ID_RE.test(b.id || '')) return json({ error: 'bad_id' }, 400);
-      if (!b.data) await db.prepare('DELETE FROM edits WHERE id = ?1').bind(b.id).run();
-      else { const d = JSON.stringify(b.data); if (d.length > 4000) return json({ error: 'too_big' }, 400); await db.prepare('INSERT OR REPLACE INTO edits (id, data, updated) VALUES (?1, ?2, ?3)').bind(b.id, d, Date.now()).run(); }
+      if (!b.data) await db.prepare('DELETE FROM edits2 WHERE owner = ?1 AND id = ?2').bind(o, b.id).run();
+      else { const d = JSON.stringify(b.data); if (d.length > 4000) return json({ error: 'too_big' }, 400); await db.prepare('INSERT OR REPLACE INTO edits2 (owner, id, data, updated) VALUES (?1, ?2, ?3, ?4)').bind(o, b.id, d, Date.now()).run(); }
       return json({ ok: true });
     }
     if (op === 'event') {       // a package added by hand
       const raw = b.event || {}; if (!/^manual-[a-z0-9]{4,20}$/.test(raw.id || '')) return json({ error: 'bad_id' }, 400);
+      const own = await db.prepare('SELECT owner FROM events WHERE id = ?1').bind(raw.id).first(); if (own && own.owner !== o) return json({ error: 'bad_id' }, 400);
       const ev = C.cleanEvent(raw, { id: raw.id, date: new Date().toISOString(), parser: 'manual' }); if (raw.link && /^m:[A-Z0-9]{4,40}$/.test(raw.link)) ev.link = raw.link;
-      await putEvent(db, ev); return json({ ok: true, event: ev });
+      await putEvent(db, ev, o); return json({ ok: true, event: ev });
     }
-    if (op === 'delete') { if (!ID_RE.test(b.id || '')) return json({ error: 'bad_id' }, 400); await db.prepare('DELETE FROM events WHERE id = ?1').bind(b.id).run(); return json({ ok: true }); }
-    if (op === 'import') {      // move-in from the first version, and restore from a backup file
+    if (op === 'delete') { if (!ID_RE.test(b.id || '')) return json({ error: 'bad_id' }, 400); await db.prepare('DELETE FROM events WHERE id = ?1 AND owner = ?2').bind(b.id, o).run(); return json({ ok: true }); }
+    if (op === 'import') {      // restore from a backup file (into this person's own list)
       const list = Array.isArray(b.events) ? b.events.slice(0, 3000) : []; let n = 0;
-      for (const e of list) { if (!e || !ID_RE.test(e.id || '') || !e.date) continue; const clean = C.cleanEvent(e, { id: e.id, threadId: e.threadId, date: e.date, from: e.from, fromName: e.fromName, subject: e.subject, viewUrl: e.viewUrl, parser: ['claude', 'basic', 'manual', 'ai', 'carrier'].includes(e.parser) ? e.parser : 'claude' }); if (e.relevant === false) clean.relevant = false; if (e.link && /^[mot]:[A-Z0-9]{4,40}$/.test(e.link)) clean.link = e.link; if (e.eventDate) clean.eventDate = C.okDate(e.eventDate) ? e.eventDate : null; await putEvent(db, clean); n++; }
+      for (const e of list) {
+        if (!e || !ID_RE.test(e.id || '') || !e.date) continue;
+        const own = await db.prepare('SELECT owner FROM events WHERE id = ?1').bind(e.id).first(); if (own && own.owner !== o) continue;
+        const clean = C.cleanEvent(e, { id: e.id, threadId: e.threadId, date: e.date, from: e.from, fromName: e.fromName, subject: e.subject, viewUrl: e.viewUrl, parser: ['claude', 'basic', 'manual', 'ai', 'carrier'].includes(e.parser) ? e.parser : 'claude' });
+        if (e.relevant === false) clean.relevant = false; if (e.link && /^[mot]:[A-Z0-9]{4,40}$/.test(e.link)) clean.link = e.link; if (e.eventDate) clean.eventDate = C.okDate(e.eventDate) ? e.eventDate : null;
+        await putEvent(db, clean, o); n++;
+      }
       const ed = b.edits && typeof b.edits === 'object' ? Object.entries(b.edits).slice(0, 2000) : [];
-      for (const [id, d] of ed) if (ID_RE.test(id) && d && typeof d === 'object') await db.prepare('INSERT OR REPLACE INTO edits (id, data, updated) VALUES (?1, ?2, ?3)').bind(id, JSON.stringify(d).slice(0, 4000), Date.now()).run();
+      for (const [id, d] of ed) if (ID_RE.test(id) && d && typeof d === 'object') await db.prepare('INSERT OR REPLACE INTO edits2 (owner, id, data, updated) VALUES (?1, ?2, ?3, ?4)').bind(o, id, JSON.stringify(d).slice(0, 4000), Date.now()).run();
       return json({ ok: true, events: n, edits: ed.length });
     }
-    if (op === 'settings') { if (typeof b.summary === 'boolean') await setMeta(db, 'summary', b.summary); return json({ ok: true }); }
-    if (op === 'summary-test') { const r = await morningSummary(env, true); return json({ ok: true, result: r }); }
-    if (op === 'wipe') { if (b.confirm !== 'ERASE') return json({ error: 'confirm' }, 400); await db.batch([db.prepare('DELETE FROM events'), db.prepare('DELETE FROM edits'), db.prepare('DELETE FROM mail_log')]); return json({ ok: true }); }
+    if (op === 'settings') { if (typeof b.summary === 'boolean') await setM(db, o, 'summary', b.summary); return json({ ok: true }); }
+    if (op === 'summary-test') { const r = await morningSummary(env, o, true); return json({ ok: true, result: r }); }
+    if (op === 'wipe') { if (b.confirm !== 'ERASE') return json({ error: 'confirm' }, 400); await db.batch([db.prepare('DELETE FROM events WHERE owner = ?1').bind(o), db.prepare('DELETE FROM edits2 WHERE owner = ?1').bind(o), db.prepare('DELETE FROM mail_log WHERE owner = ?1').bind(o)]); return json({ ok: true }); }
+    /* people: only the main person can add or remove */
+    if (op === 'people/add' || op === 'people/remove' || op === 'people/newlink') {
+      if (!me.admin) return json({ error: 'not_allowed', message: 'Only the main ParcelPulse link can do that.' }, 403);
+      if (op === 'people/add') {
+        const name = String(b.name || '').replace(/[<>]/g, '').trim().slice(0, 40), gmail = String(b.gmail || '').trim().toLowerCase();
+        if (!name) return json({ error: 'name', message: 'Add a name.' }, 400);
+        if (!GMAIL_RE.test(gmail)) return json({ error: 'gmail', message: 'Use a Gmail address (it forwards the emails).' }, 400);
+        if ((await ownerForForwarder(env, gmail))) return json({ error: 'gmail', message: 'That Gmail is already used here.' }, 400);
+        if (((await db.prepare('SELECT COUNT(*) AS n FROM people').first()) || {}).n >= 10) return json({ error: 'full', message: 'Up to 10 people.' }, 400);
+        const id = 'p' + (await sha(gmail + Date.now())).slice(0, 10), key = rnd();
+        await db.prepare('INSERT INTO people (id, name, key, keyhash, forwarders, summary_to, created) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6)').bind(id, name, key, await sha('ppkey:' + key), gmail, Date.now()).run();
+        return json({ ok: true, id, link: linkFor(request, key) });
+      }
+      if (!/^p[0-9a-f]{10}$/.test(b.id || '')) return json({ error: 'bad_id' }, 400);
+      if (op === 'people/newlink') { const key = rnd(); await db.prepare('UPDATE people SET key = ?1, keyhash = ?2 WHERE id = ?3').bind(key, await sha('ppkey:' + key), b.id).run(); return json({ ok: true, link: linkFor(request, key) }); }
+      await db.batch([db.prepare('DELETE FROM people WHERE id = ?1').bind(b.id), db.prepare('DELETE FROM events WHERE owner = ?1').bind(b.id), db.prepare('DELETE FROM edits2 WHERE owner = ?1').bind(b.id), db.prepare('DELETE FROM mail_log WHERE owner = ?1').bind(b.id), db.prepare("DELETE FROM appmeta WHERE k LIKE ?1").bind(b.id + ':%')]);
+      return json({ ok: true });
+    }
     return json({ error: 'unknown' }, 404);
   } catch (e) { return json({ error: 'bad_request', message: String(e && e.message || e).slice(0, 120) }, 400); }
 }
-async function putEvent(db, ev) { await db.prepare('INSERT OR REPLACE INTO events (id, date, data, updated) VALUES (?1, ?2, ?3, ?4)').bind(ev.id, ev.date, JSON.stringify(ev), Date.now()).run(); }
+const rnd = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function putEvent(db, ev, owner) { await db.prepare('INSERT OR REPLACE INTO events (id, date, data, updated, owner) VALUES (?1, ?2, ?3, ?4, ?5)').bind(ev.id, ev.date, JSON.stringify(ev), Date.now(), owner || 'me').run(); }
 
 /* ---------- reading forwarded emails ---------- */
 const bareAddr = a => String(a || '').toLowerCase().replace(/^.*<([^>]+)>.*$/, '$1').trim();
@@ -123,33 +178,34 @@ async function aiRead(env, msg) {
   if (typeof r === 'string') { const m = r.match(/\{[\s\S]*\}/); r = m ? JSON.parse(m[0]) : null; }
   return r && typeof r === 'object' ? r : null;
 }
-async function logMail(db, id, sender, subject, result) {
-  await db.prepare('INSERT OR REPLACE INTO mail_log (id, at, sender, subject, result) VALUES (?1, ?2, ?3, ?4, ?5)').bind(id, Date.now(), String(sender || '').slice(0, 120), String(subject || '').slice(0, 200), result).run();
-  await db.prepare('DELETE FROM mail_log WHERE id NOT IN (SELECT id FROM mail_log ORDER BY at DESC LIMIT 200)').run();
+async function logMail(db, owner, id, sender, subject, result) {
+  await db.prepare('INSERT OR REPLACE INTO mail_log (id, at, sender, subject, result, owner) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(id, Date.now(), String(sender || '').slice(0, 120), String(subject || '').slice(0, 200), result, owner || 'me').run();
+  await db.prepare('DELETE FROM mail_log WHERE id NOT IN (SELECT id FROM mail_log ORDER BY at DESC LIMIT 400)').run();
 }
 export async function readEmail(env, rawBytes, envelopeFrom, envelopeTo) {
   const db = env.DB; await ensure(db);
   const mail = parseEmail(rawBytes);
   const subject = mail.subject || '', fromAddr = bareAddr(mail.from && mail.from.address), fromName = mail.from && mail.from.name || null;
   const mid = (mail.messageId || '').trim() || (fromAddr + '|' + subject + '|' + (mail.date || ''));
-  const id = 'm' + (await sha(mid)).slice(0, 20);
-  /* 1) Gmail's "confirm forwarding" email: keep the code and link so the app can show them */
+  /* 1) Gmail's "confirm forwarding" email: keep the code and link for whoever's Gmail asked */
   if (/forwarding-noreply@google\.com/.test(fromAddr) && /forwarding confirmation/i.test(subject)) {
     const text = mail.text || htmlToText(mail.html);
     const code = (subject.match(/\(#(\d{6,12})\)/) || text.match(/Confirmation code:\s*(\d{6,12})/i) || [])[1] || null;
     const link = (text.match(/https:\/\/mail(?:-settings)?\.google\.com\/mail\/[^\s<>"\]]+/) || [])[0] || null;
-    const forOk = allowed(env).some(a => subject.toLowerCase().includes(a.toLowerCase()) || text.toLowerCase().includes(a.toLowerCase()));
-    if (!forOk) { await logMail(db, id, fromAddr, subject, 'ignored: confirmation for another account'); return 'ignored'; }
-    await setMeta(db, 'fwd', { code, link, at: Date.now() });
-    await logMail(db, id, fromAddr, subject, 'forwarding confirmation saved');
+    const who = (subject.match(/from\s+([^\s]+@[^\s]+)/i) || [])[1] || '';
+    const owner = await ownerForForwarder(env, forwarder(who));
+    const id = 'g' + (await sha(mid)).slice(0, 20);
+    if (!owner) { await logMail(db, 'me', id, fromAddr, subject, 'ignored: confirmation for a Gmail not set up here'); return 'ignored'; }
+    await setM(db, owner, 'fwd', { code, link, at: Date.now() });
+    await logMail(db, owner, id, fromAddr, subject, 'forwarding confirmation saved');
     return 'confirmation';
   }
-  /* 2) only read mail that your own Gmail forwarded */
-  const fw = forwarder(envelopeFrom);
-  const fwHeader = (mail.headers || []).find(h => /^x-forwarded-for$/i.test(h.key));
-  const fwOk = allowed(env).includes(fw) || (fwHeader && allowed(env).some(a => fwHeader.value.toLowerCase().includes(a)));
-  if (!fwOk) { await logMail(db, id, fromAddr, subject, 'ignored: not forwarded from your Gmail'); return 'not_allowed'; }
-  if (await db.prepare('SELECT 1 FROM events WHERE id = ?1').bind(id).first()) { await logMail(db, id, fromAddr, subject, 'already read'); return 'duplicate'; }
+  /* 2) only read mail that a set-up Gmail forwarded, and file it under that person */
+  let owner = await ownerForForwarder(env, forwarder(envelopeFrom));
+  if (!owner) { const fh = (mail.headers || []).find(h => /^x-forwarded-for$/i.test(h.key)); if (fh) for (const a of fh.value.toLowerCase().split(/[\s,]+/)) { owner = await ownerForForwarder(env, forwarder(a)); if (owner) break; } }
+  const id = 'm' + (await sha((owner && owner !== 'me' ? owner + '|' : '') + mid)).slice(0, 20);
+  if (!owner) { await logMail(db, 'me', id, fromAddr, subject, 'ignored: not forwarded from a Gmail set up here'); return 'not_allowed'; }
+  if (await db.prepare('SELECT 1 FROM events WHERE id = ?1').bind(id).first()) { await logMail(db, owner, id, fromAddr, subject, 'already read'); return 'duplicate'; }
   const plain = (mail.text || '').trim(), text = (plain.length > 400 || !mail.html ? plain : (plain + '\n' + htmlToText(mail.html)).trim()).slice(0, 40000);
   const dateIso = mail.date && !isNaN(new Date(mail.date)) ? new Date(mail.date).toISOString() : new Date().toISOString();
   const msg = { id, date: dateIso, from: fromAddr, fromName, subject, body: text, viewUrl: 'https://mail.google.com/mail/u/0/#search/' + encodeURIComponent('rfc822msgid:' + (mail.messageId || '').replace(/^<|>$/g, '')) };
@@ -158,20 +214,20 @@ export async function readEmail(env, rawBytes, envelopeFrom, envelopeTo) {
   if (!raw) { raw = C.quickParse(msg); parser = 'basic'; }
   const ev = C.cleanEvent(raw, Object.assign({}, msg, { parser }));
   if (raw.relevant === false) ev.relevant = false;
-  await putEvent(db, ev);
-  await setMeta(db, 'lastMail', Date.now());
-  await setMeta(db, 'mailCount', ((await getMeta(db, 'mailCount')) || 0) + 1);
-  await logMail(db, id, fromAddr, subject, (ev.relevant ? C.LABEL[ev.kind] : 'not an order') + (parser === 'basic' ? ' (basic read)' : ''));
-  return ev.relevant ? 'saved ' + ev.kind : 'saved not_order';
+  await putEvent(db, ev, owner);
+  await setM(db, owner, 'lastMail', Date.now());
+  await setM(db, owner, 'mailCount', ((await getM(db, owner, 'mailCount')) || 0) + 1);
+  await logMail(db, owner, id, fromAddr, subject, (ev.relevant ? C.LABEL[ev.kind] : 'not an order') + (parser === 'basic' ? ' (basic read)' : ''));
+  return (ev.relevant ? 'saved ' + ev.kind : 'saved not_order') + (owner === 'me' ? '' : ' for ' + owner);
 }
 
 /* ---------- morning email: what's arriving today, only when something is happening ---------- */
 function localParts(d) { const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); return { day: p.year + '-' + p.month + '-' + p.day, hour: +p.hour }; }
 const escH = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-export async function buildSummary(env, today) {
-  const db = env.DB; await ensure(db);
-  const ev = ((await db.prepare('SELECT data FROM events').all()).results || []).map(r => JSON.parse(r.data));
-  const ed = {}; for (const r of ((await db.prepare('SELECT id, data FROM edits').all()).results || [])) ed[r.id] = JSON.parse(r.data);
+export async function buildSummary(env, today, owner) {
+  const db = env.DB; await ensure(db); owner = owner || 'me';
+  const ev = ((await db.prepare('SELECT data FROM events WHERE owner = ?1').bind(owner).all()).results || []).map(r => JSON.parse(r.data));
+  const ed = {}; for (const r of ((await db.prepare('SELECT id, data FROM edits2 WHERE owner = ?1').bind(owner).all()).results || [])) ed[r.id] = JSON.parse(r.data);
   const orders = C.buildOrders(ev, ed, today), st = C.transitStats(orders);
   const act = orders.filter(o => !o.done && !o.hidden && !o.stale && o.kind !== 'cancelled');
   act.forEach(o => o.exp = C.expectedFor(o, st, today));
@@ -187,24 +243,26 @@ export async function buildSummary(env, today) {
   if (arrived.length) lines.push(['Arrived yesterday', arrived.map(name)]);
   return { lines, onTheWay: act.length };
 }
-async function morningSummary(env, force) {
+async function morningSummary(env, owner, force) {
   const db = env.DB; await ensure(db);
-  if (!env.MAILER || !env.SUMMARY_TO) return 'no_mailer';
+  const p = await person(env, owner); if (!p) return 'no_person';
+  if (!env.MAILER || !p.summaryTo) return 'no_mailer';
   const now = localParts(new Date());
-  if (!force) { if ((await getMeta(db, 'summary')) === false) return 'off'; if (now.hour < SUMMARY_HOUR) return 'too_early'; if ((await getMeta(db, 'lastSummary')) === now.day) return 'sent_today'; }
-  const s = await buildSummary(env, now.day);
-  if (!force) await setMeta(db, 'lastSummary', now.day);
+  if (!force) { if ((await getM(db, owner, 'summary')) === false) return 'off'; if (now.hour < SUMMARY_HOUR) return 'too_early'; if ((await getM(db, owner, 'lastSummary')) === now.day) return 'sent_today'; }
+  const s = await buildSummary(env, now.day, owner);
+  if (!force) await setM(db, owner, 'lastSummary', now.day);
   if (!s.lines.length && !force) return 'nothing_today';
   const subj = s.lines.length ? 'ParcelPulse: ' + s.lines.map(l => l[1].length + ' ' + l[0].toLowerCase()).join(', ') : 'ParcelPulse: nothing arriving today';
   const html = `<div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:520px"><h2 style="color:#3352ff;margin:0 0 8px">ParcelPulse</h2>${s.lines.map(([h, xs]) => `<h3 style="margin:16px 0 6px">${escH(h)}</h3><ul style="margin:0;padding-left:20px">${xs.map(x => `<li style="margin:4px 0">${escH(x)}</li>`).join('')}</ul>`).join('') || '<p>Nothing arriving today.</p>'}<p style="margin-top:18px">${s.onTheWay} on the way in total. <a href="${APP_URL}">Open ParcelPulse</a></p><p style="color:#888;font-size:12px">Turn this email off in ParcelPulse → Settings.</p></div>`;
   const text = s.lines.map(([h, xs]) => h + ':\n' + xs.map(x => ' - ' + x).join('\n')).join('\n\n') + '\n\n' + s.onTheWay + ' on the way. ' + APP_URL;
   const bnd = 'pp' + Date.now().toString(36);
   const enc = t => btoa(unescape(encodeURIComponent(t))).replace(/.{76}/g, '$&\r\n');
-  const raw = [`From: ParcelPulse <${SUMMARY_FROM}>`, `To: <${env.SUMMARY_TO}>`, `Subject: =?UTF-8?B?${btoa(unescape(encodeURIComponent(subj)))}?=`, `Date: ${new Date().toUTCString()}`, `Message-ID: <${bnd}@shotpulse.app>`, 'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${bnd}"`, '', `--${bnd}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', enc(text), `--${bnd}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', enc(html), `--${bnd}--`, ''].join('\r\n');
+  const raw = [`From: ParcelPulse <${SUMMARY_FROM}>`, `To: <${p.summaryTo}>`, `Subject: =?UTF-8?B?${btoa(unescape(encodeURIComponent(subj)))}?=`, `Date: ${new Date().toUTCString()}`, `Message-ID: <${bnd}@shotpulse.app>`, 'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${bnd}"`, '', `--${bnd}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', enc(text), `--${bnd}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', enc(html), `--${bnd}--`, ''].join('\r\n');
   const { EmailMessage } = await import('cloudflare:email');
-  await env.MAILER.send(new EmailMessage(SUMMARY_FROM, env.SUMMARY_TO, raw));
+  await env.MAILER.send(new EmailMessage(SUMMARY_FROM, p.summaryTo, raw));
   return 'sent';
 }
+async function allSummaries(env) { await ensure(env.DB); for (const o of await owners(env)) await morningSummary(env, o).catch(() => {}); }
 
 /* ---------- app files (installed in D1 by the updater) ---------- */
 let appCache = null, appChecked = 0;
@@ -250,7 +308,7 @@ export default {
     if (raw.length > 8000000) { message.setReject('Message too large'); return; }
     await readEmail(env, raw, message.from, message.to);
   },
-  async scheduled(event, env, ctx) { ctx.waitUntil(morningSummary(env).catch(() => {})); },
+  async scheduled(event, env, ctx) { ctx.waitUntil(allSummaries(env)); },
   async fetch(request, env, ctx) {
     const url = new URL(request.url), p = url.pathname;
     if (p.startsWith('/api/') && p !== '/api/health') return api(request, env, p.slice(5));
@@ -267,7 +325,11 @@ export default {
       return res(app.html, 'text/html; charset=utf-8', { ETag: tag });
     }
     if (p === '/sw.js') return res(app.sw, 'application/javascript; charset=utf-8');
-    if (p === '/manifest.webmanifest') return res(app.manifest, 'application/manifest+json');
+    if (p === '/manifest.webmanifest') {   // a home-screen icon keeps the phone's key, so it opens signed in (iPhone home-screen apps don't share Safari's storage)
+      const k = url.searchParams.get('k') || '';
+      if (/^[A-Za-z0-9_-]{16,128}$/.test(k)) { try { const m = JSON.parse(app.manifest); m.start_url = '/#k=' + k; m.id = '/'; return res(JSON.stringify(m), 'application/manifest+json', { 'Cache-Control': 'no-store' }); } catch (e) {} }
+      return res(app.manifest, 'application/manifest+json');
+    }
     if (p === '/icon.svg') return res(app.icon_svg, 'image/svg+xml');
     if (p === '/icon-192.png') return res(b64bytes(app.i192), 'image/png');
     if (p === '/icon-512.png') return res(b64bytes(app.i512), 'image/png');

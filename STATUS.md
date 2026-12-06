@@ -5,8 +5,12 @@ Order and delivery tracker. Gmail forwards order and shipping emails to parcels@
 ## Installed
 | Site | Address | App build | Loader | How to check |
 |---|---|---|---|---|
-| Test | https://parceltest.shotpulse.app (also parcelpulsetest on workers.dev) | pp-20261205a (v1.0) | l1 | D1 `parcelpulsetest`: `SELECT k, v FROM appmeta WHERE k IN ('ghbuild','ghlast')`; `/api/health` |
+| Test | https://parceltest.shotpulse.app | pp-20261205b (v1.1) | l2 | D1 `parcelpulsetest`: `SELECT k, v FROM appmeta WHERE k IN ('ghbuild','ghlast')`; `/api/health` |
 | Live | not set up yet | — | — | — |
+
+## Done
+- v1.0: web app, site Worker, updater, Gmail forwarding, AI reading, morning email; 48 order emails moved over from the artifact version.
+- v1.1 + loader l2: **People**: the main link adds people (name + Gmail) in Settings and gets a private link for each; each person sees only their own orders, Gmail code and email log. Data rows have an `owner` (main = `me`); version-1 rows and edits moved to `me` automatically. Home-screen fix: the manifest link carries the phone key so the home-screen icon opens signed in.
 
 ## How it works
 - **Emails in:** Gmail filter → forward to `parcels@shotpulse.app` → Cloudflare Email Routing → `parcelpulsetest` Worker `email()` → Workers AI reads it (basic reader if AI fails) → D1 `events`. Only mail forwarded from the Gmail address in the `FORWARDERS` secret is read. Gmail's "confirm forwarding" email is caught and its code shown in Settings.
@@ -17,12 +21,13 @@ Order and delivery tracker. Gmail forwards order and shipping emails to parcels@
 ## Resources (ParcelPulse owns only these)
 - GitHub `jeffscarcello-tech/parcelpulse-builds` (public). Push to `test/` → webhook/cron → `parcelpulse-updater` installs into D1. The updater also copies `test/worker.js` into D1 (`appmeta.workercode` + `workersha`) so Claude can deploy the site Worker through the Cloudflare connector from there.
 - D1 `parcelpulsetest` (244e1faf-14d0-4aa5-9093-34c3e4625fea).
-- Site Worker `parcelpulsetest`: DB (D1), AI (Workers AI, llama-3.3-70b-instruct-fp8-fast), MAILER (send_email), secrets APP_KEY, FORWARDERS, SUMMARY_TO (ADMIN_PASSWORD not set yet, so the /admin backup page is off). Cron hourly.
+- Site Worker `parcelpulsetest` (no workers.dev address; only parceltest.shotpulse.app): DB (D1), AI (Workers AI, llama-3.3-70b-instruct-fp8-fast), MAILER (send_email), secrets APP_KEY, FORWARDERS, SUMMARY_TO (ADMIN_PASSWORD not set yet, so the /admin backup page is off). Cron hourly.
 - Updater Worker `parcelpulse-updater`: TEST_DB, HOOK_SECRET, cron */5.
 - Email Routing rule on shotpulse.app: parcels@shotpulse.app → Worker parcelpulsetest.
 - Support address for problem reports: support@shotpulse.app (subject "ParcelPulse problem (<build>)").
 
 ## Waiting on Jeff
+- Add his wife in Settings → People and send her the link. Her morning email needs her address verified in Email Routing first (ask Claude).
 - GitHub webhook (instant installs): repo → Settings → Webhooks → Add webhook; URL `https://parcelpulse-updater.jeffscarcello.workers.dev/hook`, content type `application/json`, secret from chat, push event only.
 - Gmail forwarding + filter (Settings → Gmail connection in the app shows the steps and the code).
 - Canada Post developer account → API key and secret for real delivery dates (portal said "not authorized": needs an organization / customer number).
@@ -32,4 +37,4 @@ Order and delivery tracker. Gmail forwards order and shipping emails to parcels@
 Edit `source/` (UI parts in `source/gen/`, then `python3 source/gen/make_index.py`), bump `source/version.json`, `python3 source/build.py`, run `node source/tests/server.test.mjs` and `python3 source/tests/browser/app.py`, copy `dist/app.json`, `dist/build.txt`, `dist/worker.js` to `test/`, push. Check `ghbuild` in D1. Worker changes: deploy from `appmeta.workercode` after checking `workersha` matches the tested file, keeping secrets.
 
 ## Next version numbers
-App: pp-20261205b (1.1). Loader: l2.
+App: pp-20261206a (1.2). Loader: l3.

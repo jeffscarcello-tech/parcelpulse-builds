@@ -15,7 +15,10 @@
 .warnline{color:light-dark(#c0182b,#ff9aa4)!important}
 .log{list-style:none;margin:6px 0 0;padding:0;font-size:14px}
 .log li{padding:6px 0;border-top:1px solid var(--line);display:grid;gap:2px}
-.log b{font-weight:800}.log span{color:var(--muted);font-weight:600}
+.log b{font-weight:800}
+.plink{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.form input{width:100%;min-height:46px;border-radius:12px;border:2px solid var(--line);background:var(--card);padding:10px 12px;font-size:16px;color:var(--ink)}
+.form label{font-weight:800;font-size:15px;display:block;margin-bottom:4px}.log span{color:var(--muted);font-weight:600}
 .tog{display:flex;align-items:center;gap:10px;font-weight:800;min-height:44px}
 .tog input{width:24px;height:24px;accent-color:var(--blue)}
 .foot .small{color:var(--muted);font-size:13px;font-weight:600;margin-top:14px}
@@ -39,6 +42,7 @@
       <div class="setcard" id="gmailCard">
         <h3>Gmail connection</h3>
         <p id="gmStatus">Checking…</p>
+        <p id="gmFrom"></p>
         <p>Order emails go to:</p>
         <div class="row"><span class="addr" id="inboxAddr">parcels@shotpulse.app</span><button class="btn plain small" type="button" data-copy-el="inboxAddr">Copy</button></div>
         <div id="fwdCode"></div>
@@ -52,6 +56,17 @@
         <div class="row"><button class="btn plain small" type="button" data-copy-el="fwdQuery">Copy search</button></div>
         <p>Only order and shipping emails are forwarded. Everything else stays in Gmail.</p></details>
       </div>
+      <div class="setcard" id="peopleCard">
+        <h3>People</h3>
+        <p id="peopleIntro">Each person gets their own private link and only sees their own orders.</p>
+        <ul class="log" id="peopleList"></ul>
+        <form id="addPerson" class="form" style="margin-top:10px;gap:8px">
+          <div><label for="pName">Name</label><input id="pName" maxlength="40" placeholder="e.g. Leslie" autocomplete="off"></div>
+          <div><label for="pGmail">Their Gmail (the one they'll forward from)</label><input id="pGmail" type="email" inputmode="email" autocapitalize="off" autocomplete="off" placeholder="name@gmail.com"></div>
+          <div class="row"><button class="btn sun small" type="submit">Add person</button></div>
+        </form>
+        <div id="newLink"></div>
+      </div>
       <div class="setcard">
         <h3>Recent emails</h3>
         <ul class="log" id="mailLog"></ul>
@@ -59,7 +74,7 @@
       <div class="setcard">
         <h3>Morning email</h3>
         <label class="tog"><input type="checkbox" id="sumChk"> Email me on days something is arriving</label>
-        <p>Sent after 6 AM to your Gmail, only when a package is out for delivery, due, ready to pick up, or just arrived.</p>
+        <p id="sumNote">Sent after 6 AM to your Gmail, only when a package is out for delivery, due, ready to pick up, or just arrived.</p>
         <div class="row"><button class="btn plain small" type="button" id="sumTest">Send me one now</button></div>
       </div>
       <div class="setcard">

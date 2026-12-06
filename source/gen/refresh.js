@@ -10,13 +10,13 @@ async function refresh(manual){if(!API.key){showLock();return}if(refreshing)retu
  finally{refreshing=false;btn.disabled=false;$("#scanLbl").textContent="Refresh";if(S.mode==="loading")S.mode="ready";scheduleRender()}}
 const agoTxt=t=>{const m=Math.round((Date.now()-t)/60000);return m<1?"just now":m<60?m+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" days ago"};
 function showLock(msg){$("#lock").classList.add("on");if(msg)$("#lockMsg").textContent=msg+" Open your private ParcelPulse link on this phone, or paste your key.";setTimeout(()=>{try{$("#keyIn").focus()}catch(e){}},200)}
-function setKey(k){k=String(k||"").trim();if(!/^[A-Za-z0-9_-]{16,128}$/.test(k)){toast("That key doesn't look right");return false}API.key=k;ls.set("key",k);$("#lock").classList.remove("on");refresh();return true}
+function setKey(k){k=String(k||"").trim();if(!/^[A-Za-z0-9_-]{16,128}$/.test(k)){toast("That key doesn't look right");return false}API.key=k;ls.set("key",k);$("#lock").classList.remove("on");const l=document.querySelector('link[rel="manifest"]');if(l)l.href="/manifest.webmanifest?v="+APP_BUILD+"&k="+encodeURIComponent(k);refresh();return true}
 $("#keyGo").onclick=()=>setKey($("#keyIn").value);
 $("#keyIn").addEventListener("keydown",e=>{if(e.key==="Enter")setKey($("#keyIn").value)});
 
 /* ---- Settings ---- */
 const FWD_QUERY='{subject:(order OR shipped OR shipping OR shipment OR delivery OR delivered OR "on its way" OR "on the way" OR "out for delivery" OR package OR parcel OR tracking OR "pick up" OR pickup OR arriving OR arrived OR return OR refund OR "e-receipt") from:(ups.com OR fedex.com OR purolator.com OR canadapost-postescanada.ca OR canadapost.ca OR narvar.com OR narvarnotify.com OR dragonflyinternational.com OR intelcom.ca OR dhl.com)}';
-function renderData(){const n=Object.keys(S.events).length;const relN=Object.values(S.events).filter(e=>e.relevant!==false).length;
+function renderData(){if(S.me&&S.me.admin===false){document.title=S.me.name+"'s ParcelPulse"}const n=Object.keys(S.events).length;const relN=Object.values(S.events).filter(e=>e.relevant!==false).length;
  $("#dataStats").textContent=`${n} emails read, ${relN} about orders, ${ORD.length} orders.`+(queue.length?` ${queue.length} change${queue.length>1?"s":""} waiting to sync.`:"")+(S.fetchedAt?` Last synced ${agoTxt(S.fetchedAt)}.`:"");
  $("#inboxAddr").textContent=S.inbox;$("#fwdQuery").value=FWD_QUERY;
  const lm=S.meta.lastMail,cnt=S.meta.mailCount||0,gs=$("#gmStatus");
@@ -24,7 +24,28 @@ function renderData(){const n=Object.keys(S.events).length;const relN=Object.val
  const f=S.meta.fwd;$("#fwdCode").innerHTML=f&&f.code&&!lm?`<p>Gmail confirmation code (${esc(agoTxt(f.at))}):</p><div class="row"><span class="code">${esc(f.code)}</span>${safeUrl(f.link)?`<a class="btn sun small" href="${esc(f.link)}" target="_blank" rel="noopener">Or confirm with this link</a>`:""}</div>`:"";
  $("#mailLog").innerHTML=S.log.length?S.log.map(l=>`<li><b>${esc(l.subject||"(no subject)")}</b><span>${esc(l.result||"")} · ${esc(agoTxt(l.at))}</span></li>`).join(""):`<li><span>Nothing received yet.</span></li>`;
  $("#sumChk").checked=S.meta.summary!==false;$("#sumChk").disabled=!S.mailer;$("#sumTest").disabled=!S.mailer;
+ $("#gmFrom").innerHTML=S.me&&S.me.gmail?`Forward from: <b>${esc(S.me.gmail)}</b>`:"";
+ $("#sumNote").textContent=S.mailer?"Sent after 6 AM to your Gmail, only when a package is out for delivery, due, ready to pick up, or just arrived.":(S.me&&S.me.admin?"Not available right now.":"Not switched on for you yet. Ask whoever set up ParcelPulse to turn it on.");
+ renderPeople();
  $("#verLine").textContent=`Version ${APP_LABEL} (${APP_BUILD})`}
+/* People: the main link can add others; each gets a private link and their own list */
+let rmArm={};
+function renderPeople(){const card=$("#peopleCard");const admin=!S.me||S.me.admin!==false;
+ if(!admin){card.hidden=false;$("#peopleIntro").textContent=`This is ${S.me.name}'s list. Only your own orders show here.`;$("#peopleList").innerHTML="";$("#addPerson").hidden=true;$("#newLink").innerHTML="";return}
+ card.hidden=false;$("#addPerson").hidden=false;const ps=S.people||[];
+ $("#peopleList").innerHTML=ps.length?ps.map(p=>`<li><b>${esc(p.name)}</b><span>${esc(p.gmail)}</span><div class="plink"><button class="btn plain small" type="button" data-plink="${esc(p.id)}">Copy link</button>${navigator.share?`<button class="btn plain small" type="button" data-pshare="${esc(p.id)}">Send link</button>`:""}<button class="btn plain small" type="button" data-pnew="${esc(p.id)}">New link</button><button class="btn plain small" type="button" data-prm="${esc(p.id)}">${rmArm[p.id]&&Date.now()-rmArm[p.id]<4000?"Tap again to remove":"Remove"}</button></div></li>`).join(""):`<li><span>Just you so far.</span></li>`}
+const personBy=id=>(S.people||[]).find(p=>p.id===id);
+async function copyText(t,msg){try{await navigator.clipboard.writeText(t);toast(msg||"Copied")}catch(e){toast("Copy blocked here")}}
+$("#addPerson").addEventListener("submit",async e=>{e.preventDefault();const name=$("#pName").value.trim(),gmail=$("#pGmail").value.trim();
+ try{const r=await API.call("people/add",{method:"POST",body:{name,gmail}});$("#pName").value="";$("#pGmail").value="";
+  $("#newLink").innerHTML=`<p class="okline">${esc(name)} added. Send them this link. It opens their own list:</p><textarea class="qbox" readonly id="newLinkTxt">${esc(r.link)}</textarea><div class="row"><button class="btn sun small" type="button" data-copy-el="newLinkTxt">Copy link</button></div><p>They then do the Gmail setup in their Settings, once, from their own Gmail.</p>`;
+  await refresh()}catch(err){toast(err.message||"Couldn't add")}});
+document.addEventListener("click",async e=>{const b=e.target.closest("[data-plink],[data-pshare],[data-pnew],[data-prm]");if(!b)return;
+ if(b.dataset.plink){const p=personBy(b.dataset.plink);if(p)copyText(p.link,"Link copied for "+p.name)}
+ else if(b.dataset.pshare){const p=personBy(b.dataset.pshare);if(p)try{await navigator.share({title:"ParcelPulse",text:"Your ParcelPulse link (keep it private):",url:p.link})}catch(err){}}
+ else if(b.dataset.pnew){const p=personBy(b.dataset.pnew);try{const r=await API.call("people/newlink",{method:"POST",body:{id:b.dataset.pnew}});await refresh();copyText(r.link,"New link copied. The old one stopped working.")}catch(err){toast(err.message)}}
+ else if(b.dataset.prm){const id=b.dataset.prm;if(!(rmArm[id]&&Date.now()-rmArm[id]<4000)){rmArm[id]=Date.now();renderPeople();setTimeout(renderPeople,4100);return}
+  try{await API.call("people/remove",{method:"POST",body:{id}});delete rmArm[id];toast("Removed, with their orders");refresh()}catch(err){toast(err.message)}}});
 document.addEventListener("click",async e=>{const b=e.target.closest("[data-copy-el]");if(!b)return;const el=document.getElementById(b.dataset.copyEl);const v=el.value!==undefined&&el.tagName==="TEXTAREA"?el.value:el.textContent;try{await navigator.clipboard.writeText(v);toast("Copied")}catch(err){if(el.select)el.select();toast("Copy blocked; select it and copy")}});
 $("#sumChk").onchange=async()=>{S.meta.summary=$("#sumChk").checked;await send("settings",{summary:S.meta.summary});toast(S.meta.summary?"Morning email on":"Morning email off")};
 $("#sumTest").onclick=async()=>{$("#sumTest").disabled=true;try{const r=await API.call("summary-test",{method:"POST",body:{}});toast(r.result==="sent"?"Sent. Check your Gmail.":"Couldn't send ("+r.result+")")}catch(e){toast("Couldn't send: "+e.message)}$("#sumTest").disabled=false};

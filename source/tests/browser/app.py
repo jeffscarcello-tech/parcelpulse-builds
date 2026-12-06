@@ -51,6 +51,20 @@ try:
     url = pg.evaluate("__PP.reportUrl('a\\nb','c')"); ok(url.startswith('mailto:support@shotpulse.app?subject=ParcelPulse%20problem') and '%0D%0A' in url, 'report email address, subject and line breaks')
     pg.keyboard.press('Escape')
     pg.screenshot(path=SHOTS + '/web_settings.png', full_page=False)
+    # home-screen icon keeps the key
+    ok(('k=' + KEY) in pg.evaluate("document.querySelector('link[rel=manifest]').href"), 'home-screen manifest link carries the key')
+    # people: add a person, open their link
+    pg.fill('#pName', 'Sam'); pg.fill('#pGmail', 'sam.example@gmail.com'); pg.click('#addPerson button[type=submit]'); pg.wait_for_timeout(1000)
+    link = pg.input_value('#newLinkTxt') if pg.locator('#newLinkTxt').count() else ''
+    ok('#k=' in link and 'Sam' in pg.inner_text('#peopleList'), 'person added, link shown, listed in People')
+    pg.screenshot(path=SHOTS + '/web_people.png', full_page=False)
+    ctx2 = b.new_context(viewport={'width': 390, 'height': 844}); pg2 = ctx2.new_page(); pg2.add_init_script(FIXED)
+    pg2.goto(URL + '#k=' + link.split('#k=')[1]); pg2.wait_for_timeout(1500)
+    ok(not pg2.is_visible('#lock') and pg2.locator('.card').count() == 0 and 'No orders yet' in pg2.inner_text('#headBig'), "Sam's link opens Sam's own empty list")
+    pg2.click('#setBtn'); pg2.wait_for_timeout(400)
+    ok("Sam's list" in pg2.inner_text('#peopleCard') and not pg2.is_visible('#addPerson'), 'Sam sees whose list it is, cannot add people')
+    ok('sam.example@gmail.com' in pg2.inner_text('#gmFrom'), "Sam's Gmail shown in the setup card")
+    ctx2.close()
     # add a package by hand
     pg.evaluate("scrollTo(0,0)"); pg.click('#addBtn'); pg.fill('#adStore', 'Marketplace seller'); pg.fill('#adTrack', 'LX123456789CA'); pg.click('#addForm button[type=submit]'); pg.wait_for_timeout(800)
     r = pg.evaluate(f"fetch('/api/data',{{headers:{{'X-PP-Key':'{KEY}'}}}}).then(r=>r.json()).then(j=>j.events.some(e=>e.store==='Marketplace seller'))"); ok(r, 'manual package saved to the server')

@@ -22,19 +22,19 @@ s=s.replace('<path d="M3 6h18v12H3z" fill="none" stroke="currentColor" stroke-wi
 s=s.replace('<button class="btn ghost small" id="stopBtn" type="button" hidden>Stop</button>','<button class="btn ghost small" id="setBtn" type="button" aria-label="Settings">Settings</button>')
 s=s.replace('<p id="lastCheck">Your orders, straight from your inbox</p>','<p id="lastCheck">Your orders, straight from your inbox</p>')
 # ---- footer settings ----
-footer_new=open('/home/claude/pp/gen/footer.html').read()
+footer_new=open(''+GEN+'footer.html').read()
 s=cut(s,'<footer class="band foot">','</footer>',footer_new)
 # ---- core script ----
 core_i=s.index('<script>'); core_j=s.index('</script>',core_i)+len('</script>')
 s=s[:core_i]+'<script>\n__CORE__\n</script>'+s[core_j:]
 # ---- app script replacements ----
-s=cut(s,"/* ---- storage: the page's db, or this device as a fallback ---- */","\n/* ---- status line ---- */",open('/home/claude/pp/gen/store.js').read()+"\n/* ---- status line ---- */")
-s=cut(s,"/* ---- Gmail scan ---- */","\n/* ---- confetti ---- */",open('/home/claude/pp/gen/refresh.js').read()+"\n/* ---- confetti ---- */")
+s=cut(s,"/* ---- storage: the page's db, or this device as a fallback ---- */","\n/* ---- status line ---- */",open(''+GEN+'store.js').read()+"\n/* ---- status line ---- */")
+s=cut(s,"/* ---- Gmail scan ---- */","\n/* ---- confetti ---- */",open(''+GEN+'refresh.js').read()+"\n/* ---- confetti ---- */")
 s=s.replace('$("#scanBtn").onclick=()=>scan();$("#deepBtn").onclick=()=>{$("#setDetails").open=false;scrollTo({top:0,behavior:"smooth"});scan({deep:true})};\n$("#stopBtn").onclick=()=>abortCtl&&abortCtl.abort();\n','$("#scanBtn").onclick=()=>refresh(true);$("#setBtn").onclick=()=>{$("#setDetails").open=true;$("#setDetails").scrollIntoView({behavior:"smooth"})};\n')
 s=s.replace('$("#winSel").value=String(ls.get("win",45));$("#winSel").onchange=()=>ls.set("win",+$("#winSel").value);\n$("#autoChk").checked=ls.get("auto",true);$("#autoChk").onchange=()=>ls.set("auto",$("#autoChk").checked);\n','')
 i=s.index('let wipeArm=0;$("#wipeBtn").onclick=async()=>{if(Date.now()-wipeArm>4000){wipeArm=Date.now();$("#wipeBtn").textContent="Tap again to erase everything";setTimeout(()=>{$("#wipeBtn").textContent="Clear all saved data"}'); j=s.index('render()};\n',i)+len('render()};\n'); s=s[:i]+s[j:]
 s=s.replace('setInterval(()=>{if(!scanning)scheduleRender()},5*60*1000);','setInterval(()=>{if(!refreshing)scheduleRender()},5*60*1000);')
-s=cut(s,"/* ---- boot ---- */","})();\n",open('/home/claude/pp/gen/boot.js').read())
+s=cut(s,"/* ---- boot ---- */","})();\n",open(''+GEN+'boot.js').read())
 # lastCheck text: based on fetchedAt / lastMail
 s=s.replace('const lc=S.meta.lastScan?new Date(S.meta.lastScan):null;$("#lastCheck").textContent=lc&&!isNaN(lc)?`Checked ${C.ymd(lc)===t?"today":nice(C.ymd(lc))} at ${lc.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}`:"Your orders, straight from your inbox"}',
  'const lc=S.meta.lastMail?new Date(S.meta.lastMail):null;$("#lastCheck").textContent=lc&&!isNaN(lc)?`Last email ${C.ymd(lc)===t?"today":nice(C.ymd(lc))} at ${lc.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}`:"Your orders, straight from your inbox"}')

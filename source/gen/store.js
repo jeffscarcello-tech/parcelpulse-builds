@@ -10,7 +10,7 @@ async function send(path,b){try{await API.call(path,{method:"POST",body:b});retu
 async function flush(){if(!queue.length)return;const q=queue;queue=[];ls.set("queue",queue);for(const it of q){try{await API.call(it.path,{method:"POST",body:it.b})}catch(e){if(!e.status||e.status>=500){queue.push(it)}}}ls.set("queue",queue);if(!queue.length)clearStatusIf("Saved on this phone")}
 function applyData(d){S.events=Object.fromEntries((d.events||[]).map(e=>[e.id,e]));S.edits=d.edits||{};
  for(const it of queue){if(it.path==="edit"&&it.b.id){if(it.b.data)S.edits[it.b.id]=it.b.data;else delete S.edits[it.b.id]}if(it.path==="event"&&it.b.event)S.events[it.b.event.id]=it.b.event}
- S.meta=d.meta||{};S.log=d.log||[];S.inbox=d.inbox||S.inbox;S.ai=!!d.ai;S.mailer=!!d.mailer;S.mode="ready";S.offline=false}
+ S.meta=d.meta||{};S.log=d.log||[];S.me=d.me||{id:"me",admin:true,name:""};S.people=d.people||null;S.inbox=d.inbox||S.inbox;S.ai=!!d.ai;S.mailer=!!d.mailer;S.mode="ready";S.offline=false}
 function loadCache(){const c=ls.get("cache",null);if(c&&c.events){applyData(c);S.fetchedAt=c.at||0;S.offline=true}}
 function saveCache(d){try{localStorage.setItem("pp.cache",JSON.stringify(Object.assign({},d,{at:Date.now()})))}catch(e){}}
 async function saveEvent(ev){S.events[ev.id]=ev;scheduleRender();await send("event",{event:ev})}
