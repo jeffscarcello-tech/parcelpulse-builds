@@ -28,7 +28,7 @@ try {
   await d1.exec("CREATE TABLE edits (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL)");
   await d1.prepare("INSERT INTO events VALUES ('v1old','2026-11-01T00:00:00Z',?1,1)").bind(JSON.stringify({ id: 'v1old', date: '2026-11-01T00:00:00Z', kind: 'shipped', store: 'Old Shop', orderNumber: 'OLD12345', relevant: true, tracking: [], items: [] })).run();
   await d1.prepare("INSERT INTO edits VALUES ('o:OLD12345', ?1, 1)").bind(JSON.stringify({ name: 'Kept nickname' })).run();
-  let r = await F('/api/health'); let j = await r.json(); ok(j.ok === false && j.loader === 'l7' && j.key === true, 'health before install');
+  let r = await F('/api/health'); let j = await r.json(); ok(j.ok === false && j.loader === 'l8' && j.key === true, 'health before install');
   r = await F('/'); ok((await r.text()).includes('Almost ready'), 'almost-ready page');
   // manual install
   const fd = new FormData(); fd.append('pw', 'nope'); fd.append('f', new Blob([fs.readFileSync(path.join(dist, 'app.json'))]), 'app.json');

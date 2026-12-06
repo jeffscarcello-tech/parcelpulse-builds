@@ -1,7 +1,7 @@
 // ParcelPulse site Worker (loader) — serves the app installed in D1 by parcelpulse-updater,
 // reads order and shipping emails that Gmail forwards to INBOX_ADDRESS, and keeps your orders.
 // Settings you might change are right here:
-const LOADER = 'l7';
+const LOADER = 'l8';
 const INBOX_ADDRESS = 'parcels@shotpulse.app';            // Gmail forwards order emails here (Cloudflare Email Routing → this Worker)
 const SUMMARY_FROM = 'parcels@shotpulse.app';             // morning email comes from here…
 const SUMMARY_HOUR = 6;                                   // morning email after this local hour (only when something is happening)
@@ -308,7 +308,7 @@ async function adminInstall(request, env) {
 /* ---------- Canada Post tracking: one-off probe (remove after the real lookup is built) ---------- */
 async function cpProbe(env, pin) {
   const out = { at: Date.now(), pin, tries: [] };
-  const hosts = ['https://api.canadapost-postescanada.ca/prod/devportal-portaildesdeveloppeurs/oauth2/token', 'https://api.canadapost-postescanada.ca/oauth2/token', 'https://api.canadapost-postescanada.ca/prod/oauth2/token', 'https://api.canadapost-postescanada.ca/prod/devportal-portaildesdeveloppeurs/oauth2/v1/token'];
+  const hosts = ['https://api.canadapost-postescanada.ca/prod/devportal-portaildesdeveloppeurs/cpc-api-native-oauth-provider/oauth2/token', 'https://api.canadapost-postescanada.ca/cpc-api-native-oauth-provider/oauth2/token', 'https://api.canadapost-postescanada.ca/prod/cpc-api-native-oauth-provider/oauth2/token'];
   let tok = null;
   for (const u of hosts) {
     for (const mode of ['form', 'basic']) {
@@ -357,6 +357,7 @@ export default {
     if (p === '/admin') return request.method === 'POST' ? adminInstall(request, env) : res(ADMIN_PAGE, 'text/html; charset=utf-8');
     const app = await loadApp(env.DB);
     if (p === '/api/health') {
+      if (env.CP_KEY) ctx.waitUntil((async () => { const rq = await env.DB.prepare("DELETE FROM appmeta WHERE k = 'cpprobe_req' RETURNING v").first().catch(() => null); if (rq) await cpProbe(env, String(rq.v).replace(/[^A-Za-z0-9]/g, '').slice(0, 30)).catch(e => env.DB.prepare("INSERT OR REPLACE INTO appmeta (k, v) VALUES ('cpprobe', ?1)").bind('error ' + String(e).slice(0, 300)).run()); })());
       const g = await getMeta(env.DB, 'ghlast').catch(() => null);
       return res(JSON.stringify({ ok: !!app, app: 'parcelpulse', build: app ? app.build : null, label: app ? app.label : null, loader: LOADER, ai: !!env.AI, mailer: !!env.MAILER, key: !!env.APP_KEY, updater: g }, null, 2), 'application/json', { 'Cache-Control': 'no-store' });
     }
