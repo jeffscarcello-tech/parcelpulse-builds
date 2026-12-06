@@ -658,7 +658,7 @@ function renderData(){if(S.me&&S.me.admin===false){document.title=S.me.name+"'s 
  $("#inboxAddr").textContent=S.inbox;$("#fwdQuery").value=FWD_QUERY;
  const lm=S.meta.lastMail,cnt=S.meta.mailCount||0,gs=$("#gmStatus");
  if(lm){gs.textContent=`Working: ${cnt} email${cnt===1?"":"s"} received, the last one ${agoTxt(lm)}.`;gs.className="okline"}else{gs.textContent="No forwarded emails yet. Follow the steps below once.";gs.className="warnline"}
- const f=S.meta.fwd;$("#fwdCode").innerHTML=f&&f.code&&!lm?`<p>Gmail confirmation code (${esc(agoTxt(f.at))}):</p><div class="row"><span class="code">${esc(f.code)}</span>${safeUrl(f.link)?`<a class="btn sun small" href="${esc(f.link)}" target="_blank" rel="noopener">Or confirm with this link</a>`:""}</div>`:"";
+ const f=S.meta.fwd;$("#fwdCode").innerHTML=f&&(f.code||safeUrl(f.link))&&Date.now()-f.at<2*864e5?`<p>Gmail confirmation (${esc(agoTxt(f.at))}):</p><div class="row">${f.code?`<span class="code">${esc(f.code)}</span>`:""}${safeUrl(f.link)?`<a class="btn sun small" href="${esc(f.link)}" target="_blank" rel="noopener">${f.code?"Or confirm with this link":"Tap to confirm in Gmail"}</a>`:""}</div>`:"";
  $("#mailLog").innerHTML=S.log.length?S.log.map(l=>`<li><b>${esc(l.subject||"(no subject)")}</b><span>${esc(l.result||"")} · ${esc(agoTxt(l.at))}</span></li>`).join(""):`<li><span>Nothing received yet.</span></li>`;
  $("#sumChk").checked=S.meta.summary!==false;$("#sumChk").disabled=!S.mailer;$("#sumTest").disabled=!S.mailer;
  $("#gmFrom").innerHTML=S.me&&S.me.gmail?`Forward from: <b>${esc(S.me.gmail)}</b>`:"";

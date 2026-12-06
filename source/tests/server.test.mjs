@@ -28,7 +28,7 @@ try {
   await d1.exec("CREATE TABLE edits (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL)");
   await d1.prepare("INSERT INTO events VALUES ('v1old','2026-11-01T00:00:00Z',?1,1)").bind(JSON.stringify({ id: 'v1old', date: '2026-11-01T00:00:00Z', kind: 'shipped', store: 'Old Shop', orderNumber: 'OLD12345', relevant: true, tracking: [], items: [] })).run();
   await d1.prepare("INSERT INTO edits VALUES ('o:OLD12345', ?1, 1)").bind(JSON.stringify({ name: 'Kept nickname' })).run();
-  let r = await F('/api/health'); let j = await r.json(); ok(j.ok === false && j.loader === 'l2' && j.key === true, 'health before install');
+  let r = await F('/api/health'); let j = await r.json(); ok(j.ok === false && j.loader === 'l3' && j.key === true, 'health before install');
   r = await F('/'); ok((await r.text()).includes('Almost ready'), 'almost-ready page');
   // manual install
   const fd = new FormData(); fd.append('pw', 'nope'); fd.append('f', new Blob([fs.readFileSync(path.join(dist, 'app.json'))]), 'app.json');
@@ -69,6 +69,10 @@ try {
   ok((await em(mk('UPS <mcinfo@ups.com>', 'UPS Update: Package Scheduled for Delivery Tomorrow', '<p>From <b>BEST BUY</b></p><p>Estimated Delivery Sunday 12/06/2026</p><p>1Z999AA10123456784</p>', { mid: 'u1', html: true }), 'pat.example@gmail.com')) === 'saved shipped', 'AI down -> basic read of an HTML email');
   ok((await em(mk('Gmail Team <forwarding-noreply@google.com>', '(#123456789) Gmail Forwarding Confirmation - Receive Mail from pat.example@gmail.com', 'pat.example@gmail.com has requested to automatically forward mail.\nConfirmation code: 123456789\nTo allow, click: https://mail-settings.google.com/mail/vf-abc123-xyz', { mid: 'g1' }), 'forwarding-noreply@google.com')) === 'confirmation', 'Gmail confirmation saved');
   ok((await em(mk('Gmail Team <forwarding-noreply@google.com>', '(#999) Gmail Forwarding Confirmation - Receive Mail from stranger@gmail.com', 'stranger@gmail.com wants to forward', { mid: 'g2' }), 'forwarding-noreply@google.com')) === 'ignored', 'confirmation for another account ignored');
+  ok((await em(mk('Gmail Team <forwarding-noreply@google.com>', 'Gmail Forwarding Confirmation - Receive Mail from pat.example@gmail.com', 'pat.example@gmail.com has requested to forward mail.\nTo allow, enter this code: 246813579\nhttps://mail.google.com/mail/vf-zz9', { mid: 'g3' }), 'forwarding-noreply@google.com')) === 'confirmation', 'confirmation in other wording read');
+  r = await F('/api/data', { headers: K }); j = await r.json();
+  ok(j.meta.fwd.code === '246813579', 'code found even without the (#) subject');
+  await em(mk('Gmail Team <forwarding-noreply@google.com>', '(#123456789) Gmail Forwarding Confirmation - Receive Mail from pat.example@gmail.com', 'Confirmation code: 123456789\nhttps://mail-settings.google.com/mail/vf-abc123-xyz', { mid: 'g1b' }), 'forwarding-noreply@google.com');
   r = await F('/api/data', { headers: K }); j = await r.json();
   const ups = j.events.find(e => e.subject && e.subject.startsWith('UPS Update'));
   ok(j.meta.fwd && j.meta.fwd.code === '123456789' && j.meta.fwd.link.startsWith('https://mail-settings.google.com/'), 'confirmation code + link in data');

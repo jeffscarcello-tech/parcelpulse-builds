@@ -1,7 +1,7 @@
 // ParcelPulse site Worker (loader) — serves the app installed in D1 by parcelpulse-updater,
 // reads order and shipping emails that Gmail forwards to INBOX_ADDRESS, and keeps your orders.
 // Settings you might change are right here:
-const LOADER = 'l2';
+const LOADER = 'l3';
 const INBOX_ADDRESS = 'parcels@shotpulse.app';            // Gmail forwards order emails here (Cloudflare Email Routing → this Worker)
 const SUMMARY_FROM = 'parcels@shotpulse.app';             // morning email comes from here…
 const SUMMARY_HOUR = 6;                                   // morning email after this local hour (only when something is happening)
@@ -190,7 +190,7 @@ export async function readEmail(env, rawBytes, envelopeFrom, envelopeTo) {
   /* 1) Gmail's "confirm forwarding" email: keep the code and link for whoever's Gmail asked */
   if (/forwarding-noreply@google\.com/.test(fromAddr) && /forwarding confirmation/i.test(subject)) {
     const text = mail.text || htmlToText(mail.html);
-    const code = (subject.match(/\(#(\d{6,12})\)/) || text.match(/Confirmation code:\s*(\d{6,12})/i) || [])[1] || null;
+    const code = (subject.match(/\(#(\d{6,12})\)/) || text.match(/Confirmation code:\s*(\d{6,12})/i) || text.match(/code[^0-9]{0,60}(\d{6,12})/i) || text.match(/#(\d{6,12})\b/) || [])[1] || null;
     const link = (text.match(/https:\/\/mail(?:-settings)?\.google\.com\/mail\/[^\s<>"\]]+/) || [])[0] || null;
     const who = (subject.match(/from\s+([^\s]+@[^\s]+)/i) || [])[1] || '';
     const owner = await ownerForForwarder(env, forwarder(who));
