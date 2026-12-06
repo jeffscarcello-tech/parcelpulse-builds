@@ -28,7 +28,7 @@ try {
   await d1.exec("CREATE TABLE edits (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL)");
   await d1.prepare("INSERT INTO events VALUES ('v1old','2026-11-01T00:00:00Z',?1,1)").bind(JSON.stringify({ id: 'v1old', date: '2026-11-01T00:00:00Z', kind: 'shipped', store: 'Old Shop', orderNumber: 'OLD12345', relevant: true, tracking: [], items: [] })).run();
   await d1.prepare("INSERT INTO edits VALUES ('o:OLD12345', ?1, 1)").bind(JSON.stringify({ name: 'Kept nickname' })).run();
-  let r = await F('/api/health'); let j = await r.json(); ok(j.ok === false && j.loader === 'l3' && j.key === true, 'health before install');
+  let r = await F('/api/health'); let j = await r.json(); ok(j.ok === false && j.loader === 'l4' && j.key === true, 'health before install');
   r = await F('/'); ok((await r.text()).includes('Almost ready'), 'almost-ready page');
   // manual install
   const fd = new FormData(); fd.append('pw', 'nope'); fd.append('f', new Blob([fs.readFileSync(path.join(dist, 'app.json'))]), 'app.json');
@@ -76,6 +76,7 @@ try {
   r = await F('/api/data', { headers: K }); j = await r.json();
   const ups = j.events.find(e => e.subject && e.subject.startsWith('UPS Update'));
   ok(j.meta.fwd && j.meta.fwd.code === '123456789' && j.meta.fwd.link.startsWith('https://mail-settings.google.com/'), 'confirmation code + link in data');
+  ok(ups && typeof ups.preview === 'string' && ups.preview.includes('Estimated Delivery') && !/https?:/.test(ups.preview), 'email text kept for reading in the app, links removed');
   ok(ups && ups.parser === 'basic' && ups.tracking.includes('1Z999AA10123456784') && ups.eta === '2026-12-06' && ups.store === 'Best Buy', 'basic read got tracking, date and shipper');
   ok(j.meta.mailCount >= 2 && j.log.length >= 5, 'mail count + log');
   const phl = j.events.find(e => e.orderNumber === '650001'); ok(phl && phl.viewUrl.includes('rfc822msgid'), 'Gmail link to the email');

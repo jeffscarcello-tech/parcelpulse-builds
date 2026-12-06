@@ -5,7 +5,7 @@ Order and delivery tracker. Gmail forwards order and shipping emails to parcels@
 ## Installed
 | Site | Address | App build | Loader | How to check |
 |---|---|---|---|---|
-| Test | https://parceltest.shotpulse.app | pp-20261205d (v1.3) | l3 | D1 `parcelpulsetest`: `SELECT k, v FROM appmeta WHERE k IN ('ghbuild','ghlast')`; `/api/health` |
+| Test | https://parceltest.shotpulse.app | pp-20261205e (v1.4) | l4 | D1 `parcelpulsetest`: `SELECT k, v FROM appmeta WHERE k IN ('ghbuild','ghlast')`; `/api/health` |
 | Live | not set up yet | — | — | — |
 
 ## Done

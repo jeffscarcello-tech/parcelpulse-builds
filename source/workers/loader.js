@@ -1,7 +1,7 @@
 // ParcelPulse site Worker (loader) — serves the app installed in D1 by parcelpulse-updater,
 // reads order and shipping emails that Gmail forwards to INBOX_ADDRESS, and keeps your orders.
 // Settings you might change are right here:
-const LOADER = 'l3';
+const LOADER = 'l4';
 const INBOX_ADDRESS = 'parcels@shotpulse.app';            // Gmail forwards order emails here (Cloudflare Email Routing → this Worker)
 const SUMMARY_FROM = 'parcels@shotpulse.app';             // morning email comes from here…
 const SUMMARY_HOUR = 6;                                   // morning email after this local hour (only when something is happening)
@@ -118,6 +118,7 @@ async function api(request, env, op) {
         if (!e || !ID_RE.test(e.id || '') || !e.date) continue;
         const own = await db.prepare('SELECT owner FROM events WHERE id = ?1').bind(e.id).first(); if (own && own.owner !== o) continue;
         const clean = C.cleanEvent(e, { id: e.id, threadId: e.threadId, date: e.date, from: e.from, fromName: e.fromName, subject: e.subject, viewUrl: e.viewUrl, parser: ['claude', 'basic', 'manual', 'ai', 'carrier'].includes(e.parser) ? e.parser : 'claude' });
+        if (typeof e.preview === 'string' && e.preview) clean.preview = e.preview.slice(0, 2500);
         if (e.relevant === false) clean.relevant = false; if (e.link && /^[mot]:[A-Z0-9]{4,40}$/.test(e.link)) clean.link = e.link; if (e.eventDate) clean.eventDate = C.okDate(e.eventDate) ? e.eventDate : null;
         await putEvent(db, clean, o); n++;
       }
@@ -214,6 +215,7 @@ export async function readEmail(env, rawBytes, envelopeFrom, envelopeTo) {
   if (!raw) { raw = C.quickParse(msg); parser = 'basic'; }
   const ev = C.cleanEvent(raw, Object.assign({}, msg, { parser }));
   if (raw.relevant === false) ev.relevant = false;
+  const pv = text.replace(/https?:\/\/\S+/g, '').replace(/[ \t\u00a0]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2500); if (pv) ev.preview = pv;
   await putEvent(db, ev, owner);
   await setM(db, owner, 'lastMail', Date.now());
   await setM(db, owner, 'mailCount', ((await getM(db, owner, 'mailCount')) || 0) + 1);

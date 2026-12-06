@@ -70,6 +70,10 @@ try:
     r = pg.evaluate(f"fetch('/api/data',{{headers:{{'X-PP-Key':'{KEY}'}}}}).then(r=>r.json()).then(j=>j.events.some(e=>e.store==='Marketplace seller'))"); ok(r, 'manual package saved to the server')
     ok(not [e for e in errs if 'favicon' not in e], 'no page errors: ' + '; '.join(errs[:3]))
     # offline: changes wait, then sync
+    pg.click('[data-tab=all]'); pg.evaluate("()=>{Object.values(__PP.S.events).forEach(e=>{e.preview='Hi there\\nYour order shipped. Thank you!'});__PP.render()}"); pg.click('.card [data-open]>>nth=0'); pg.wait_for_timeout(300)
+    ok(pg.locator('details.rd').count() >= 1, 'Read the email here is offered'); pg.locator('details.rd summary').first.click(); pg.wait_for_timeout(200)
+    ok('Your order shipped' in pg.inner_text('details.rd pre'), 'email text shows inside the app')
+    pg.screenshot(path='/home/claude/pp/shots/read_email.png'); pg.click('[data-close]'); pg.wait_for_timeout(200)
     ctx.set_offline(True); pg.click('[data-tab=all]'); pg.click('.card [data-open]>>nth=0'); pg.wait_for_timeout(300); pg.fill('#edNote', 'offline note'); pg.click('#editForm button[type=submit]'); pg.wait_for_timeout(500)
     ok(pg.evaluate('__PP.queue().length') == 1, 'offline change waits on the phone')
     ctx.set_offline(False); pg.evaluate('__PP.refresh(true)'); pg.wait_for_timeout(1200)
