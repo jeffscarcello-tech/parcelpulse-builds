@@ -1,7 +1,7 @@
 // ParcelPulse site Worker (loader) — serves the app installed in D1 by parcelpulse-updater,
 // reads order and shipping emails that Gmail forwards to INBOX_ADDRESS, and keeps your orders.
 // Settings you might change are right here:
-const LOADER = 'l5';
+const LOADER = 'l6';
 const INBOX_ADDRESS = 'parcels@shotpulse.app';            // Gmail forwards order emails here (Cloudflare Email Routing → this Worker)
 const SUMMARY_FROM = 'parcels@shotpulse.app';             // morning email comes from here…
 const SUMMARY_HOUR = 6;                                   // morning email after this local hour (only when something is happening)
@@ -352,10 +352,10 @@ export default {
   async scheduled(event, env, ctx) { ctx.waitUntil(allSummaries(env)); },
   async fetch(request, env, ctx) {
     const url = new URL(request.url), p = url.pathname;
+    if (p === '/api/cpprobe') { const t = url.searchParams.get('t') || ''; if (!env.PROBE_TOKEN || t.length < 20 || t !== env.PROBE_TOKEN || !env.CP_KEY) return new Response('no', { status: 404 }); ctx.waitUntil(cpProbe(env, (url.searchParams.get('pin') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 30))); return new Response('started'); }
     if (p.startsWith('/api/') && p !== '/api/health') return api(request, env, p.slice(5));
     if (p === '/admin') return request.method === 'POST' ? adminInstall(request, env) : res(ADMIN_PAGE, 'text/html; charset=utf-8');
     const app = await loadApp(env.DB);
-    if (p === '/api/cpprobe') { const t = url.searchParams.get('t') || ''; if (!env.PROBE_TOKEN || t.length < 20 || t !== env.PROBE_TOKEN || !env.CP_KEY) return new Response('no', { status: 404 }); ctx.waitUntil(cpProbe(env, (url.searchParams.get('pin') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 30))); return new Response('started'); }
     if (p === '/api/health') {
       const g = await getMeta(env.DB, 'ghlast').catch(() => null);
       return res(JSON.stringify({ ok: !!app, app: 'parcelpulse', build: app ? app.build : null, label: app ? app.label : null, loader: LOADER, ai: !!env.AI, mailer: !!env.MAILER, key: !!env.APP_KEY, updater: g }, null, 2), 'application/json', { 'Cache-Control': 'no-store' });
