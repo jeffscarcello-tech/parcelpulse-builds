@@ -1,0 +1,89 @@
+<style>
+.foot details{background:var(--card);border-radius:20px;border:2px solid var(--line);padding:4px 18px}
+.foot summary{font-family:Fredoka,sans-serif;font-weight:600;font-size:21px;padding:12px 0;cursor:pointer;min-height:44px}
+.setgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:18px;padding:6px 0 18px}
+.setcard{background:var(--card2);border:2px solid var(--line);border-radius:18px;padding:14px 16px}
+.setcard h3{font-size:20px;margin-bottom:8px}
+.setcard p{margin:6px 0;color:var(--muted);font-size:15px;font-weight:600}
+.setcard ol{margin:6px 0 0;padding-left:20px;font-size:15px;font-weight:600}
+.setcard li{margin:6px 0}
+.setcard .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.addr{font-weight:800;font-size:17px;overflow-wrap:anywhere;color:var(--ink)}
+.qbox{width:100%;min-height:96px;border-radius:12px;border:2px solid var(--line);background:var(--card);padding:10px;font:13px/1.4 ui-monospace,Menlo,monospace;color:var(--ink);resize:vertical}
+.code{font-family:Fredoka,sans-serif;font-size:30px;font-weight:700;letter-spacing:.06em;color:var(--ink)}
+.okline{color:light-dark(#067a63,#5ff0d2)!important}
+.warnline{color:light-dark(#c0182b,#ff9aa4)!important}
+.log{list-style:none;margin:6px 0 0;padding:0;font-size:14px}
+.log li{padding:6px 0;border-top:1px solid var(--line);display:grid;gap:2px}
+.log b{font-weight:800}.log span{color:var(--muted);font-weight:600}
+.tog{display:flex;align-items:center;gap:10px;font-weight:800;min-height:44px}
+.tog input{width:24px;height:24px;accent-color:var(--blue)}
+.foot .small{color:var(--muted);font-size:13px;font-weight:600;margin-top:14px}
+.upd{position:fixed;left:50%;transform:translateX(-50%) translateY(150%);bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:55;background:var(--ink);color:var(--bg);border-radius:999px;padding:8px 8px 8px 18px;display:flex;gap:12px;align-items:center;font-weight:800;transition:transform .3s;max-width:calc(100% - 24px);visibility:hidden}
+.upd.on{transform:translateX(-50%) translateY(0);visibility:visible}
+.upd button{min-height:44px}
+.lock{position:fixed;inset:0;z-index:80;background:var(--blue);color:#fff;display:none;align-items:center;justify-content:center;padding:24px}
+.lock.on{display:flex}
+.lock .box{max-width:420px;width:100%;text-align:center}
+.lock h2{font-size:34px;margin:10px 0}
+.lock p{font-weight:700;opacity:.92}
+.lock input{width:100%;min-height:50px;border-radius:14px;border:0;padding:12px 14px;font-size:16px;margin:12px 0;color:#141838}
+.repbox label{display:block;font-weight:800;margin:12px 0 4px}
+.repbox textarea{width:100%;border-radius:12px;border:2px solid var(--line);background:var(--card);padding:10px;font-size:16px;color:var(--ink)}
+</style>
+<footer class="band foot">
+<div class="wrap">
+  <details id="setDetails">
+    <summary>Settings</summary>
+    <div class="setgrid">
+      <div class="setcard" id="gmailCard">
+        <h3>Gmail connection</h3>
+        <p id="gmStatus">Checking…</p>
+        <p>Order emails go to:</p>
+        <div class="row"><span class="addr" id="inboxAddr">parcels@shotpulse.app</span><button class="btn plain small" type="button" data-copy-el="inboxAddr">Copy</button></div>
+        <div id="fwdCode"></div>
+        <details style="border:0;padding:0;background:none;margin-top:8px"><summary style="font-size:17px">How to set it up (on a computer, once)</summary>
+        <ol>
+          <li>In Gmail on a computer: <b>Settings</b> (gear) → <b>See all settings</b> → <b>Forwarding and POP/IMAP</b> → <b>Add a forwarding address</b>, then paste the address above.</li>
+          <li>Gmail sends a confirmation code. It shows up right here within a minute. Type it into Gmail and tap <b>Verify</b>. Leave forwarding itself set to <b>Disable</b>.</li>
+          <li>Back in Gmail: click the search options button in the search bar, paste the search below into <b>Has the words</b>, then <b>Create filter</b> → tick <b>Forward it to</b> → choose the address → <b>Create filter</b>.</li>
+        </ol>
+        <textarea class="qbox" id="fwdQuery" readonly aria-label="Gmail filter search"></textarea>
+        <div class="row"><button class="btn plain small" type="button" data-copy-el="fwdQuery">Copy search</button></div>
+        <p>Only order and shipping emails are forwarded. Everything else stays in Gmail.</p></details>
+      </div>
+      <div class="setcard">
+        <h3>Recent emails</h3>
+        <ul class="log" id="mailLog"></ul>
+      </div>
+      <div class="setcard">
+        <h3>Morning email</h3>
+        <label class="tog"><input type="checkbox" id="sumChk"> Email me on days something is arriving</label>
+        <p>Sent after 6 AM to your Gmail, only when a package is out for delivery, due, ready to pick up, or just arrived.</p>
+        <div class="row"><button class="btn plain small" type="button" id="sumTest">Send me one now</button></div>
+      </div>
+      <div class="setcard">
+        <h3>App</h3>
+        <p id="verLine">Version</p>
+        <div class="row"><button class="btn plain small" type="button" id="updCheck">Check for updates</button><button class="btn plain small" type="button" id="repBtn">Report a problem</button></div>
+        <label class="tog" style="margin-top:6px"><input type="checkbox" id="showHidden"> Show hidden orders</label>
+      </div>
+      <div class="setcard">
+        <h3>Your data</h3>
+        <p id="dataStats">–</p>
+        <div class="row"><button class="btn plain small" type="button" id="bakBtn">Download a backup</button><label class="btn plain small" for="restFile" style="cursor:pointer">Restore a backup</label><input type="file" id="restFile" accept=".json,application/json" hidden></div>
+        <div class="row"><button class="btn plain small" type="button" id="forgetBtn">Sign this phone out</button><button class="btn plain small" type="button" id="wipeBtn">Erase everything</button></div>
+      </div>
+    </div>
+  </details>
+  <p class="small" id="footNote">ParcelPulse reads only the order and shipping emails your Gmail forwards to it, keeps them on your own Cloudflare account, and only opens on phones that have your private link.</p>
+</div>
+</footer>
+<div class="upd" id="upd" role="status"><span id="updTxt">A new version is ready</span><button class="btn sun small" id="updBtn" type="button">Update now</button></div>
+<div class="lock" id="lock" role="dialog" aria-modal="true" aria-labelledby="lockH"><div class="box">
+  <svg viewBox="0 0 64 64" width="72" height="72" aria-hidden="true"><path d="M32 6l24 12v28L32 58 8 46V18z" fill="#ffd23f"/><path d="M8 18l24 12 24-12M32 30v28" fill="none" stroke="#c99a00" stroke-width="3"/><path d="M20 12l24 12v9" fill="none" stroke="#ff4f81" stroke-width="6"/></svg>
+  <h2 id="lockH">ParcelPulse</h2>
+  <p id="lockMsg">Open your private ParcelPulse link on this phone, or paste your key.</p>
+  <label class="vh" for="keyIn">Your key</label><input id="keyIn" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key">
+  <button class="btn sun" id="keyGo" type="button" style="width:100%;justify-content:center">Open my orders</button>
+</div></div>

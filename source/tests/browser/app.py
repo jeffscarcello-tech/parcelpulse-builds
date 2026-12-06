@@ -1,0 +1,103 @@
+# Browser tests for ParcelPulse against the real Worker running locally: phone (390) and desktop (1280), light and dark.
+import subprocess, json, sys, time, os
+from playwright.sync_api import sync_playwright
+HERE = os.path.dirname(os.path.abspath(__file__)); SHOTS = os.path.join(HERE, '..', '..', '..', 'shots'); os.makedirs(SHOTS, exist_ok=True)
+KEY = 'k_test_1234567890abcdef'
+def server(port, seed=True, appfile=None):
+    env = dict(os.environ); 
+    if appfile: env['APPFILE'] = appfile
+    p = subprocess.Popen(['node', os.path.join(HERE, 'serve.mjs'), str(port), 'seed' if seed else 'empty'], stdout=subprocess.PIPE, text=True, env=env)
+    while True:
+        l = p.stdout.readline()
+        if not l: raise SystemExit('server failed')
+        if l.startswith('READY'): return p, l.split()[1]
+fails = []
+def ok(c, m):
+    print(('ok   ' if c else 'FAIL ') + m)
+    if not c: fails.append(m)
+FIXED = "(()=>{const T=new Date('2026-12-05T14:00:00').getTime();const D=Date;const off=T-D.now();class FD extends D{constructor(...a){if(a.length)super(...a);else super(D.now()+off)}static now(){return D.now()+off}};window.Date=FD;})();"
+def page(b, url, w, h, dark=False, key=True):
+    ctx = b.new_context(viewport={'width': w, 'height': h}, color_scheme='dark' if dark else 'light', reduced_motion='reduce')
+    pg = ctx.new_page(); errs = []
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
+    pg.add_init_script(FIXED)
+    pg.goto(url + ('#k=' + KEY if key else ''), wait_until='domcontentloaded'); pg.wait_for_timeout(1500)
+    return ctx, pg, errs
+srv, URL = server(8791)
+try:
+  with sync_playwright() as p:
+    b = p.chromium.launch()
+    # 1) phone, with the key link
+    ctx, pg, errs = page(b, URL, 390, 844)
+    ok(pg.evaluate('location.hash') == '', 'key removed from the address after opening the link')
+    ok(pg.evaluate("localStorage.getItem('pp.key')") == json.dumps(KEY), 'key kept on this phone')
+    head = pg.inner_text('#headBig'); ok('on the way' in head or 'today' in head, 'headline: ' + head)
+    ok(pg.locator('.card').count() >= 3, 'order cards shown')
+    ok(not pg.is_visible('#lock'), 'not locked')
+    ov = pg.evaluate('document.documentElement.scrollWidth - innerWidth'); ok(ov <= 0, 'no sideways scroll at 390')
+    pg.screenshot(path=SHOTS + '/web_phone.png', full_page=True)
+    # Got it -> saved on server
+    pg.click('.card:has-text("Prairie Hockey Shop") [data-got]'); pg.wait_for_timeout(800)
+    r = pg.evaluate(f"fetch('/api/data',{{headers:{{'X-PP-Key':'{KEY}'}}}}).then(r=>r.json()).then(j=>Object.values(j.edits).some(e=>e.received))"); ok(r, 'Got it saved to the server')
+    # settings
+    pg.click('#setBtn'); pg.wait_for_timeout(500)
+    ok(pg.is_visible('#gmailCard'), 'settings open from header')
+    ok('parcels@shotpulse.app' in pg.inner_text('#inboxAddr'), 'inbox address shown')
+    ok('No forwarded emails yet' in pg.inner_text('#gmStatus'), 'gmail status before any email')
+    ok('pp-' in pg.inner_text('#verLine'), 'version shown: ' + pg.inner_text('#verLine'))
+    pg.click('#updCheck'); pg.wait_for_timeout(700); ok('latest version' in pg.inner_text('#toast'), 'check for updates: latest')
+    pg.click('#repBtn'); pg.wait_for_timeout(300); ok(pg.is_visible('#repWhat'), 'report a problem box opens')
+    url = pg.evaluate("__PP.reportUrl('a\\nb','c')"); ok(url.startswith('mailto:support@shotpulse.app?subject=ParcelPulse%20problem') and '%0D%0A' in url, 'report email address, subject and line breaks')
+    pg.keyboard.press('Escape')
+    pg.screenshot(path=SHOTS + '/web_settings.png', full_page=False)
+    # add a package by hand
+    pg.evaluate("scrollTo(0,0)"); pg.click('#addBtn'); pg.fill('#adStore', 'Marketplace seller'); pg.fill('#adTrack', 'LX123456789CA'); pg.click('#addForm button[type=submit]'); pg.wait_for_timeout(800)
+    r = pg.evaluate(f"fetch('/api/data',{{headers:{{'X-PP-Key':'{KEY}'}}}}).then(r=>r.json()).then(j=>j.events.some(e=>e.store==='Marketplace seller'))"); ok(r, 'manual package saved to the server')
+    ok(not [e for e in errs if 'favicon' not in e], 'no page errors: ' + '; '.join(errs[:3]))
+    # offline: changes wait, then sync
+    ctx.set_offline(True); pg.click('[data-tab=all]'); pg.click('.card [data-open]>>nth=0'); pg.wait_for_timeout(300); pg.fill('#edNote', 'offline note'); pg.click('#editForm button[type=submit]'); pg.wait_for_timeout(500)
+    ok(pg.evaluate('__PP.queue().length') == 1, 'offline change waits on the phone')
+    ctx.set_offline(False); pg.evaluate('__PP.refresh(true)'); pg.wait_for_timeout(1200)
+    ok(pg.evaluate('__PP.queue().length') == 0, 'waiting change synced when back online')
+    r = pg.evaluate(f"fetch('/api/data',{{headers:{{'X-PP-Key':'{KEY}'}}}}).then(r=>r.json()).then(j=>Object.values(j.edits).some(e=>e.note==='offline note'))"); ok(r, 'offline note reached the server')
+    # reload offline: shows saved copy (service worker + cache)
+    pg.reload(); pg.wait_for_timeout(1500); ctx.set_offline(True); pg.reload(); pg.wait_for_timeout(1500)
+    ok(pg.locator('.card').count() >= 3, 'opens with no signal and shows saved orders')
+    ctx.set_offline(False); ctx.close()
+    # 2) desktop dark
+    ctx, pg, errs = page(b, URL, 1280, 900, dark=True)
+    ok(pg.evaluate('document.documentElement.scrollWidth - innerWidth') <= 0, 'no sideways scroll at 1280')
+    pg.screenshot(path=SHOTS + '/web_desktop_dark.png', full_page=False)
+    ok(not errs, 'desktop no errors ' + '; '.join(errs[:3])); ctx.close()
+    # 3) no key: locked; wrong key; then right key
+    ctx, pg, errs = page(b, URL, 390, 844, key=False)
+    ok(pg.is_visible('#lock'), 'locked without the link')
+    pg.fill('#keyIn', 'wrongwrongwrongwrong'); pg.click('#keyGo'); pg.wait_for_timeout(800); ok(pg.is_visible('#lock'), 'wrong key stays locked')
+    pg.fill('#keyIn', KEY); pg.click('#keyGo'); pg.wait_for_timeout(1000); ok(not pg.is_visible('#lock') and pg.locator('.card').count() >= 3, 'right key opens')
+    pg.click('#setBtn'); pg.click('#forgetBtn'); pg.wait_for_timeout(300); ok(pg.is_visible('#lock'), 'sign out locks again')
+    ctx.close()
+    b.close()
+finally:
+    srv.terminate()
+# 4) new version banner: serve an older build, then switch server to a newer one
+import shutil
+d = json.load(open(os.path.join(HERE, '..', '..', '..', 'dist', 'app.json')))
+newer = dict(d); newer['build'] = d['build'] + 'x'; open('/tmp/pp_newer.json', 'w').write(json.dumps(newer))
+srv, URL = server(8792)
+try:
+  with sync_playwright() as p:
+    b = p.chromium.launch(); ctx, pg, errs = page(b, URL, 390, 844)
+    ok(not pg.is_visible('#upd'), 'no update banner on the current build')
+    pg.evaluate("""fetch('/admin',{method:'POST',body:(()=>{const f=new FormData();f.append('pw','pw-test');return f})()})""")
+    srv2 = None
+    # install newer through admin from the page context
+    pg.evaluate("async (t)=>{const f=new FormData();f.append('pw','pw-test');f.append('f',new Blob([t]),'a.json');return (await fetch('/admin',{method:'POST',body:f})).text()}", json.dumps(newer))
+    pg.wait_for_timeout(16000)  # loader re-reads D1 every 15 s
+    pg.evaluate('__PP.quietUpdateCheck()'); pg.wait_for_timeout(800)
+    ok(pg.is_visible('#upd') and newer['build'] in pg.inner_text('#updTxt'), 'banner: new version ready')
+    b.close()
+finally:
+    srv.terminate()
+print('FAILURES: ' + str(len(fails)) if fails else 'ALL BROWSER TESTS PASS')
+sys.exit(1 if fails else 0)

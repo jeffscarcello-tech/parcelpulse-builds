@@ -1,0 +1,90 @@
+// Server tests for the ParcelPulse site Worker, run in a local Cloudflare runtime (Miniflare) with a stand-in AI and mailer.
+import { Miniflare } from '../../tools/node_modules/miniflare/dist/src/index.js';
+import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
+const here = path.dirname(fileURLToPath(import.meta.url)), dist = path.join(here, '..', '..', 'dist');
+const wrapper = `import worker, { readEmail, buildSummary } from './worker.js';
+let FAKE = null, SENT = [];
+const wrap = env => Object.assign({}, env, { AI: { run: async (m, o) => { if (FAKE === 'throw') throw new Error('ai down'); return { response: FAKE }; } }, MAILER: { send: async m => { SENT.push(m); } } });
+export default {
+  async fetch(req, env, ctx) {
+    const u = new URL(req.url);
+    if (u.pathname === '/t/ai') { FAKE = await req.json(); return new Response('ok'); }
+    if (u.pathname === '/t/email') { const b = await req.arrayBuffer(); const r = await readEmail(wrap(env), new Uint8Array(b), u.searchParams.get('from'), 'parcels@shotpulse.app'); return new Response(r); }
+    if (u.pathname === '/t/summary') { return Response.json(await buildSummary(wrap(env), u.searchParams.get('day'))); }
+    if (u.pathname === '/t/sent') { return Response.json(SENT.length); }
+    return worker.fetch(req, wrap(env), ctx);
+  }
+};`;
+fs.writeFileSync(path.join(dist, '_test_wrapper.mjs'), wrapper);
+const mf = new Miniflare({ modules: true, scriptPath: path.join(dist, '_test_wrapper.mjs'), modulesRoot: dist, modulesRules: [{ type: 'ESModule', include: ['**/*.js', '**/*.mjs'] }], compatibilityDate: '2026-08-01', d1Databases: ['DB'], bindings: { APP_KEY: 'k_test_1234567890abcdef', ADMIN_PASSWORD: 'pw-test', FORWARDERS: 'pat.example@gmail.com', SUMMARY_TO: 'pat.example@gmail.com' } });
+let fails = 0, n = 0; const ok = (c, m) => { n++; if (!c) { fails++; console.log('FAIL', m); } else console.log('ok', m); };
+const F = (p, o) => mf.dispatchFetch('http://x' + p, o);
+const K = { 'X-PP-Key': 'k_test_1234567890abcdef', 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.1.1.1' };
+const post = (p, b, h) => F(p, { method: 'POST', headers: h || K, body: JSON.stringify(b) });
+try {
+  let r = await F('/api/health'); let j = await r.json(); ok(j.ok === false && j.loader === 'l1' && j.key === true, 'health before install');
+  r = await F('/'); ok((await r.text()).includes('Almost ready'), 'almost-ready page');
+  // manual install
+  const fd = new FormData(); fd.append('pw', 'nope'); fd.append('f', new Blob([fs.readFileSync(path.join(dist, 'app.json'))]), 'app.json');
+  const formReq = async (f, ip) => { const q = new Request('http://x/admin', { method: 'POST', body: f }); return F('/admin', { method: 'POST', headers: { 'Content-Type': q.headers.get('content-type'), 'CF-Connecting-IP': ip }, body: await q.arrayBuffer() }); };
+  r = await formReq(fd, '9.9.9.9'); const at = await r.text(); ok(at === 'Wrong password', 'admin wrong password');
+  const fd2 = new FormData(); fd2.append('pw', 'pw-test'); fd2.append('f', new Blob([fs.readFileSync(path.join(dist, 'app.json'))]), 'app.json');
+  r = await formReq(fd2, '8.8.8.8'); ok((await r.text()).startsWith('Installed pp-'), 'admin install');
+  r = await F('/'); const tag = r.headers.get('ETag'); const html = await r.text(); ok(html.includes('ParcelPulse') && tag && r.headers.get('X-Frame-Options') === 'DENY', 'serves app with ETag and no framing');
+  r = await F('/', { headers: { 'If-None-Match': tag } }); ok(r.status === 304, '304 on same ETag');
+  for (const p of ['/sw.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/fredoka-600.woff2', '/nunito-800.woff2']) { r = await F(p); ok(r.status === 200 && (await r.arrayBuffer()).byteLength > 100, 'file ' + p); }
+  r = await F('/api/health'); j = await r.json(); ok(j.ok && /^pp-/.test(j.build), 'health after install ' + j.build);
+  // auth
+  r = await F('/api/data'); ok(r.status === 401, 'no key -> 401');
+  for (let i = 0; i < 20; i++) await F('/api/data', { headers: { 'X-PP-Key': 'wrong', 'CF-Connecting-IP': '6.6.6.6' } });
+  r = await F('/api/data', { headers: { 'X-PP-Key': 'k_test_1234567890abcdef', 'CF-Connecting-IP': '6.6.6.6' } }); ok(r.status === 429, 'locked after 20 wrong keys (even with right key, same network)');
+  r = await F('/api/data', { headers: K }); j = await r.json(); ok(r.status === 200 && j.events.length === 0 && j.inbox === 'parcels@shotpulse.app', 'empty data with right key');
+  // import (move-in)
+  r = await post('/api/import', { events: [ { id: 's100e01', date: '2026-12-04T17:31:40Z', kind: 'shipped', store: 'Maple Gear Co', orderNumber: '5550123401', carrier: 'Canada Post', tracking: ['4015873000999001'], relevant: true, parser: 'claude', items: [{ name: 'Kimono', qty: 1, price: '13.83' }], category: 'clothing' }, { id: 'bad id!', date: 'x' }, { id: 'x1', date: '2026-11-01T00:00:00Z', kind: 'other', relevant: false }, { id: 'f2', date: '2026-11-19T22:25:35Z', kind: 'in_transit', carrier: 'FedEx', tracking: [], link: 't:550100000777', relevant: true } ], edits: { 'o:5550123401': { name: 'PJs' } } });
+  j = await r.json(); ok(j.events === 3 && j.edits === 1, 'import skips bad ids');
+  r = await F('/api/data', { headers: K }); j = await r.json(); const lv = j.events.find(e => e.id === 's100e01');
+  ok(lv && lv.tracking[0] === '4015873000999001' && j.edits['o:5550123401'].name === 'PJs' && j.events.find(e => e.id === 'x1').relevant === false && j.events.find(e => e.id === 'f2').link === 't:550100000777', 'imported data reads back (link + not-order kept)');
+  // edits
+  r = await post('/api/edit', { id: 'o:5550123401', data: { received: true, receivedOn: '2026-12-05' } }); ok(r.status === 200, 'edit saved');
+  r = await post('/api/edit', { id: 'o:5550123401', data: null }); r = await F('/api/data', { headers: K }); j = await r.json(); ok(!j.edits['o:5550123401'], 'edit cleared');
+  r = await post('/api/edit', { id: '../x', data: { a: 1 } }); ok(r.status === 400, 'bad edit id refused');
+  // manual event
+  r = await post('/api/event', { event: { id: 'manual-abc123', kind: 'shipped', store: 'Etsy <b>', tracking: ['LX123456789CA'], link: 'm:MANUALABC123' } }); j = await r.json(); ok(j.ok && j.event.carrier === 'Canada Post' && j.event.parser === 'manual', 'manual event');
+  r = await post('/api/event', { event: { id: 'evil', kind: 'shipped' } }); ok(r.status === 400, 'manual event bad id refused');
+  // emails
+  const mk = (from, subject, body, opts) => ['From: ' + from, 'To: parcels@shotpulse.app', 'Subject: ' + subject, 'Date: Sat, 05 Dec 2026 15:20:32 +0000', 'Message-ID: <' + (opts && opts.mid || Math.random().toString(36).slice(2)) + '@mail.test>', 'MIME-Version: 1.0', 'Content-Type: ' + (opts && opts.html ? 'text/html' : 'text/plain') + '; charset=utf-8', '', body].join('\r\n');
+  const em = (raw, from) => F('/t/email?from=' + encodeURIComponent(from), { method: 'POST', body: raw }).then(r => r.text());
+  await F('/t/ai', { method: 'POST', body: JSON.stringify({ relevant: true, kind: 'out_for_delivery', store: 'Blue Loon Apparel', orderNumber: '650001', carrier: 'Purolator', tracking: ['520900000111'], eta: '2026-12-05', items: [{ name: 'Hockey stick', qty: 1 }], category: 'hockey', summary: 'Out for delivery today' }) });
+  const raw1 = mk('Blue Loon Apparel <orders@blueloon.example>', 'Your order #650001 is out for delivery', 'Purolator tracking number: 520900000111. Arriving today.', { mid: 'phl1' });
+  ok((await em(raw1, 'pat.example+caf_=parcels=shotpulse.app@gmail.com')) === 'saved out_for_delivery', 'forwarded email read by AI');
+  ok((await em(raw1, 'pat.example+caf_=parcels=shotpulse.app@gmail.com')) === 'duplicate', 'same email twice is ignored');
+  ok((await em(mk('Spam <x@evil.test>', 'Your order shipped', 'buy now', { mid: 's1' }), 'x@evil.test')) === 'not_allowed', 'email not from your Gmail is ignored');
+  await F('/t/ai', { method: 'POST', body: JSON.stringify('throw') });
+  ok((await em(mk('UPS <mcinfo@ups.com>', 'UPS Update: Package Scheduled for Delivery Tomorrow', '<p>From <b>BEST BUY</b></p><p>Estimated Delivery Sunday 12/06/2026</p><p>1Z999AA10123456784</p>', { mid: 'u1', html: true }), 'pat.example@gmail.com')) === 'saved shipped', 'AI down -> basic read of an HTML email');
+  ok((await em(mk('Gmail Team <forwarding-noreply@google.com>', '(#123456789) Gmail Forwarding Confirmation - Receive Mail from pat.example@gmail.com', 'pat.example@gmail.com has requested to automatically forward mail.\nConfirmation code: 123456789\nTo allow, click: https://mail-settings.google.com/mail/vf-abc123-xyz', { mid: 'g1' }), 'forwarding-noreply@google.com')) === 'confirmation', 'Gmail confirmation saved');
+  ok((await em(mk('Gmail Team <forwarding-noreply@google.com>', '(#999) Gmail Forwarding Confirmation - Receive Mail from stranger@gmail.com', 'stranger@gmail.com wants to forward', { mid: 'g2' }), 'forwarding-noreply@google.com')) === 'ignored', 'confirmation for another account ignored');
+  r = await F('/api/data', { headers: K }); j = await r.json();
+  const ups = j.events.find(e => e.subject && e.subject.startsWith('UPS Update'));
+  ok(j.meta.fwd && j.meta.fwd.code === '123456789' && j.meta.fwd.link.startsWith('https://mail-settings.google.com/'), 'confirmation code + link in data');
+  ok(ups && ups.parser === 'basic' && ups.tracking.includes('1Z999AA10123456784') && ups.eta === '2026-12-06' && ups.store === 'Best Buy', 'basic read got tracking, date and shipper');
+  ok(j.meta.mailCount >= 2 && j.log.length >= 5, 'mail count + log');
+  const phl = j.events.find(e => e.orderNumber === '650001'); ok(phl && phl.viewUrl.includes('rfc822msgid'), 'Gmail link to the email');
+
+  // MIME edge cases: multipart with quoted-printable HTML, base64 text, encoded subject, utf-8 sender name
+  await F('/t/ai', { method: 'POST', body: JSON.stringify('throw') });
+  const mp = ['From: =?UTF-8?Q?Caf=C3=A9_Shop?= <orders@cafe.test>', 'To: parcels@shotpulse.app', 'Subject: =?UTF-8?B?T3JkZXIgIzc3NzEyMyBoYXMgc2hpcHBlZCDwn5qa?=', 'Date: Fri, 04 Dec 2026 10:00:00 -0600', 'Message-ID: <mp1@cafe.test>', 'MIME-Version: 1.0', 'Content-Type: multipart/alternative; boundary="BB"', '', '--BB', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', btoa('Your order #777123 has shipped. Canada Post tracking number: 4015873000999999'), '--BB', 'Content-Type: text/html; charset="utf-8"', 'Content-Transfer-Encoding: quoted-printable', '', '<p>Caf=C3=A9 order shipped =', 'today</p>', '--BB--', ''].join('\r\n');
+  ok((await em(mp, 'pat.example@gmail.com')) === 'saved shipped', 'multipart email with encoded subject read');
+  r = await F('/api/data', { headers: K }); j = await r.json(); const cafe = j.events.find(e => e.orderNumber === '777123');
+  ok(cafe && cafe.subject.startsWith('Order #777123 has shipped') && cafe.fromName === 'Café Shop' && cafe.tracking.includes('4015873000999999') && cafe.carrier === 'Canada Post', 'encoded subject, sender name and base64 body decoded');
+  // summary
+  r = await F('/t/summary?day=2026-12-05'); j = await r.json(); ok(j.lines.some(l => l[0] === 'Arriving today' && l[1][0].startsWith('Blue Loon Apparel')), 'morning summary lists today\'s delivery');
+  r = await post('/api/settings', { summary: false }); r = await F('/api/data', { headers: K }); j = await r.json(); ok(j.meta.summary === false, 'summary off saved');
+  r = await post('/api/summary-test', {}); j = await r.json(); ok(j.result === 'sent' || /cloudflare:email/.test(JSON.stringify(j)), 'summary test send: ' + JSON.stringify(j).slice(0, 80));
+  // wipe
+  r = await post('/api/wipe', {}); ok(r.status === 400, 'wipe needs confirm');
+  r = await post('/api/wipe', { confirm: 'ERASE' }); r = await F('/api/data', { headers: K }); j = await r.json(); ok(j.events.length === 0, 'wipe erases');
+  r = await F('/api/data', { method: 'POST', headers: K, body: 'x'.repeat(10) }); ok(r.status === 405, 'POST to data refused');
+  r = await F('/api/edit', { method: 'POST', headers: K, body: '{bad json' }); ok(r.status === 400, 'bad json -> 400');
+} catch (e) { fails++; console.log('CRASH', e.stack); }
+await mf.dispose(); fs.unlinkSync(path.join(dist, '_test_wrapper.mjs'));
+console.log(fails ? fails + ' of ' + n + ' FAILED' : 'ALL ' + n + ' SERVER TESTS PASS'); process.exit(fails ? 1 : 0);
