@@ -1,7 +1,7 @@
 // ParcelPulse site Worker (loader) — serves the app installed in D1 by parcelpulse-updater,
 // reads order and shipping emails that Gmail forwards to INBOX_ADDRESS, and keeps your orders.
 // Settings you might change are right here:
-const LOADER = 'l6';
+const LOADER = 'l7';
 const INBOX_ADDRESS = 'parcels@shotpulse.app';            // Gmail forwards order emails here (Cloudflare Email Routing → this Worker)
 const SUMMARY_FROM = 'parcels@shotpulse.app';             // morning email comes from here…
 const SUMMARY_HOUR = 6;                                   // morning email after this local hour (only when something is happening)
@@ -349,7 +349,7 @@ export default {
     if (raw.length > 8000000) { message.setReject('Message too large'); return; }
     await readEmail(env, raw, message.from, message.to);
   },
-  async scheduled(event, env, ctx) { ctx.waitUntil(allSummaries(env)); },
+  async scheduled(event, env, ctx) { ctx.waitUntil((async () => { const rq = await env.DB.prepare("SELECT v FROM appmeta WHERE k = 'cpprobe_req'").first().catch(() => null); if (rq && env.CP_KEY) { await env.DB.prepare("DELETE FROM appmeta WHERE k = 'cpprobe_req'").run(); await cpProbe(env, String(rq.v).replace(/[^A-Za-z0-9]/g, '').slice(0, 30)).catch(e => env.DB.prepare("INSERT OR REPLACE INTO appmeta (k, v) VALUES ('cpprobe', ?1)").bind('error ' + String(e).slice(0, 300)).run()); } await allSummaries(env); })()); },
   async fetch(request, env, ctx) {
     const url = new URL(request.url), p = url.pathname;
     if (p === '/api/cpprobe') { const t = url.searchParams.get('t') || ''; if (!env.PROBE_TOKEN || t.length < 20 || t !== env.PROBE_TOKEN || !env.CP_KEY) return new Response('no', { status: 404 }); ctx.waitUntil(cpProbe(env, (url.searchParams.get('pin') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 30))); return new Response('started'); }
