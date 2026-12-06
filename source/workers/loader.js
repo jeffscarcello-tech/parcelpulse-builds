@@ -1,7 +1,7 @@
 // ParcelPulse site Worker (loader) — serves the app installed in D1 by parcelpulse-updater,
 // reads order and shipping emails that Gmail forwards to INBOX_ADDRESS, and keeps your orders.
 // Settings you might change are right here:
-const LOADER = 'l8';
+const LOADER = 'l9';
 const INBOX_ADDRESS = 'parcels@shotpulse.app';            // Gmail forwards order emails here (Cloudflare Email Routing → this Worker)
 const SUMMARY_FROM = 'parcels@shotpulse.app';             // morning email comes from here…
 const SUMMARY_HOUR = 6;                                   // morning email after this local hour (only when something is happening)
@@ -81,13 +81,14 @@ const GMAIL_RE = /^[a-z0-9._%+-]{1,64}@(gmail\.com|googlemail\.com)$/;
 const linkFor = (request, key) => new URL(request.url).origin + '/#k=' + key;
 
 /* ---------- API ---------- */
-async function api(request, env, op) {
+async function api(request, env, op, ctx) {
   const db = env.DB; await ensure(db);
   const a = await authed(request, env); if (a.err) return a.err;
   const o = a.owner, me = await person(env, o);
   if (!me) return json({ error: 'key', message: 'This link was removed.' }, 401);
   try {
     if (op === 'data' && request.method === 'GET') {
+      if (env.CP_KEY) { const last = (await getM(db, o, 'cpcheck')) || 0; if (!last) await refreshTracking(env, o).catch(() => {}); else if (Date.now() - last > 30 * 60e3 && ctx) ctx.waitUntil(refreshTracking(env, o).catch(() => {})); }
       const ev = (await db.prepare('SELECT data FROM events WHERE owner = ?1 ORDER BY date DESC LIMIT 5000').bind(o).all()).results || [];
       const ed = (await db.prepare('SELECT id, data FROM edits2 WHERE owner = ?1').bind(o).all()).results || [];
       const edits = {}; for (const r of ed) { try { edits[r.id] = JSON.parse(r.data); } catch (e) {} }
@@ -95,7 +96,7 @@ async function api(request, env, op) {
       const meta = { lastMail: await getM(db, o, 'lastMail'), mailCount: (await getM(db, o, 'mailCount')) || 0, fwd: await getM(db, o, 'fwd'), summary: (await getM(db, o, 'summary')) !== false, lastSummary: await getM(db, o, 'lastSummary') };
       let people = null;
       if (me.admin) people = ((await db.prepare('SELECT id, name, key, forwarders, summary_to FROM people ORDER BY created').all()).results || []).map(p => ({ id: p.id, name: p.name, gmail: p.forwarders, link: linkFor(request, p.key), summaryTo: !!p.summary_to }));
-      return json({ events: ev.map(r => { try { return JSON.parse(r.data); } catch (e) { return null; } }).filter(Boolean), edits, meta, log, inbox: INBOX_ADDRESS, ai: !!env.AI, mailer: !!(env.MAILER && me.summaryTo), me: { id: me.id, name: me.name, admin: me.admin, gmail: me.forwarders.join(', ') }, people });
+      return json({ events: ev.map(r => { try { return JSON.parse(r.data); } catch (e) { return null; } }).filter(Boolean).concat(await trackEvents(db, o)), edits, meta, log, inbox: INBOX_ADDRESS, ai: !!env.AI, mailer: !!(env.MAILER && me.summaryTo), me: { id: me.id, name: me.name, admin: me.admin, gmail: me.forwarders.join(', ') }, people });
     }
     if (request.method !== 'POST' || op === 'data') return json({ error: 'method' }, 405);
     const b = await body(request);
@@ -229,6 +230,7 @@ const escH = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<':
 export async function buildSummary(env, today, owner) {
   const db = env.DB; await ensure(db); owner = owner || 'me';
   const ev = ((await db.prepare('SELECT data FROM events WHERE owner = ?1').bind(owner).all()).results || []).map(r => JSON.parse(r.data));
+  ev.push(...await trackEvents(db, owner));
   const ed = {}; for (const r of ((await db.prepare('SELECT id, data FROM edits2 WHERE owner = ?1').bind(owner).all()).results || [])) ed[r.id] = JSON.parse(r.data);
   const orders = C.buildOrders(ev, ed, today), st = C.transitStats(orders);
   const act = orders.filter(o => !o.done && !o.hidden && !o.stale && o.kind !== 'cancelled');
@@ -305,43 +307,74 @@ async function adminInstall(request, env) {
 }
 
 
-/* ---------- Canada Post tracking: one-off probe (remove after the real lookup is built) ---------- */
-async function cpProbe(env, pin) {
-  const out = { at: Date.now(), pin, tries: [] };
-  const hosts = ['https://api.canadapost-postescanada.ca/prod/devportal-portaildesdeveloppeurs/cpc-api-native-oauth-provider/oauth2/token', 'https://api.canadapost-postescanada.ca/cpc-api-native-oauth-provider/oauth2/token', 'https://api.canadapost-postescanada.ca/prod/cpc-api-native-oauth-provider/oauth2/token'];
-  let tok = null;
-  for (const u of hosts) {
-    for (const mode of ['form', 'basic']) {
-      try {
-        const h = { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' };
-        const b = new URLSearchParams({ grant_type: 'client_credentials', scope: 'merchant' });
-        if (mode === 'form') { b.set('client_id', env.CP_KEY); b.set('client_secret', env.CP_SECRET); } else h.authorization = 'Basic ' + btoa(env.CP_KEY + ':' + env.CP_SECRET);
-        const r = await fetch(u, { method: 'POST', headers: h, body: b });
-        const t = await r.text();
-        let j = null; try { j = JSON.parse(t); } catch (e) {}
-        out.tries.push({ u, mode, s: r.status, body: (j && j.access_token ? JSON.stringify(Object.assign({}, j, { access_token: '…' + j.access_token.length })) : t).slice(0, 400) });
-        if (j && j.access_token) { tok = j.access_token; out.tokenUrl = u; out.mode = mode; break; }
-      } catch (e) { out.tries.push({ u, mode, err: String(e).slice(0, 200) }); }
-    }
-    if (tok) break;
-  }
-  if (tok) {
-    const base = 'https://api.canadapost-postescanada.ca/prod/devportal-portaildesdeveloppeurs/tracking/v1/pins/' + encodeURIComponent(pin);
-    out.calls = [];
-    for (const kind of ['summaries', 'details']) {
-      for (const acc of ['application/json', 'application/vnd.cpc.track-v2+json']) {
-        try {
-          const r = await fetch(base + '/' + kind, { headers: { authorization: 'Bearer ' + tok, accept: acc, 'content-type': acc, 'accept-language': 'en-CA' } });
-          const t = await r.text();
-          out.calls.push({ kind, acc, s: r.status, ct: r.headers.get('content-type'), body: t.slice(0, 6000) });
-          if (r.ok) break;
-        } catch (e) { out.calls.push({ kind, acc, err: String(e).slice(0, 200) }); }
-      }
-    }
-  }
-  await env.DB.prepare("INSERT OR REPLACE INTO appmeta (k, v) VALUES ('cpprobe', ?1)").bind(JSON.stringify(out)).run();
-  return out;
+
+/* ---------- Canada Post tracking (real dates from Canada Post's own tracking service) ---------- */
+const CP_BASE = 'https://api.canadapost-postescanada.ca/prod/devportal-portaildesdeveloppeurs';
+const CP_EVERY = 2 * 3600e3;          // check each parcel at most every 2 hours
+const CP_MAX = 15;                    // parcels checked per run
+async function cpToken(env) {
+  const c = await getMeta(env.DB, 'cptok').catch(() => null);
+  if (c && c.t && c.exp > Date.now() + 120e3) return c.t;
+  const r = await fetch(CP_BASE + '/cpc-api-native-oauth-provider/oauth2/token', { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'client_credentials', scope: 'merchant', client_id: env.CP_KEY, client_secret: env.CP_SECRET }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) throw new Error('cp_token_' + r.status);
+  await setMeta(env.DB, 'cptok', { t: j.access_token, exp: Date.now() + (+j.expires_in || 3600) * 1000 });
+  return j.access_token;
 }
+export function cpKind(desc) {
+  const d = String(desc || '').toLowerCase();
+  if (/out for delivery/.test(d)) return 'out_for_delivery';
+  if (/attempt|unable|could not|return(ed)? to sender|delay|incorrect address/.test(d)) return 'delayed';
+  if (/ready for pick ?up|available for pick ?up|pick ?up at|notice card/.test(d)) return 'ready_for_pickup';
+  if (/picked up by (the )?(customer|recipient)|item picked up at/.test(d)) return 'picked_up';
+  if (/deliver(ed|y completed)|livr/.test(d) && !/expected|scheduled|estimated/.test(d)) return 'delivered';
+  if (/electronic information submitted|label (created|printed)/.test(d)) return 'processing';
+  return 'in_transit';
+}
+export function cpEvent(pin, s, at) {
+  const ymd = x => /^\d{4}-\d{2}-\d{2}$/.test(x || '') ? x : null;
+  const evDay = s.eventDateTime && /^\d{8}/.test(s.eventDateTime) ? s.eventDateTime.slice(0, 4) + '-' + s.eventDateTime.slice(4, 6) + '-' + s.eventDateTime.slice(6, 8) : null;
+  const kind = cpKind(s.eventDescription);
+  const loc = String(s.eventLocation || '').replace(/,/g, ', ').replace(/\b([A-Z])([A-Z]+)\b/g, (m, a, b) => a + b.toLowerCase()).replace(/, (Ab|Bc|Mb|Nb|Nl|Ns|Nt|Nu|On|Pe|Qc|Sk|Yt)$/, (m, p) => ', ' + p.toUpperCase());
+  const ev = { v: 1, id: 'cp:' + pin, threadId: null, date: new Date(at).toISOString(), from: 'canadapost.ca', fromName: 'Canada Post tracking', subject: 'Canada Post tracking',
+    relevant: true, kind, store: null, orderNumber: null, carrier: 'Canada Post', tracking: [pin], eta: ymd(s.expectedDeliveryDate), etaEnd: null, eventDate: (kind === 'delivered' || kind === 'picked_up') ? evDay : null,
+    items: [], category: 'other', total: null, currency: null, pickupAt: kind === 'ready_for_pickup' && loc ? loc : null,
+    summary: (s.eventDescription || 'Tracking update') + (loc ? ' · ' + loc : '') + (evDay ? ' (' + evDay + ')' : ''), parser: 'carrier', scannedAt: new Date(at).toISOString() };
+  if (ev.eventDate || kind === 'delivered') ev.eta = null;
+  return ev;
+}
+async function cpLookup(env, pin) {
+  const tok = await cpToken(env);
+  const r = await fetch(CP_BASE + '/tracking/v1/pins/' + encodeURIComponent(pin) + '/summaries', { headers: { authorization: 'Bearer ' + tok, accept: 'application/json', 'content-type': 'application/json', 'accept-language': 'en-CA' } });
+  if (r.status === 401) { await env.DB.prepare("DELETE FROM appmeta WHERE k = 'cptok'").run(); throw new Error('cp_401'); }
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error('cp_' + r.status);
+  const j = await r.json(); const s = Array.isArray(j) ? j[0] : j;
+  return s && (s.eventDescription || s.expectedDeliveryDate) ? s : null;
+}
+async function cpPins(db, owner) {
+  const since = new Date(Date.now() - 45 * 864e5).toISOString();
+  const rows = (await db.prepare("SELECT data FROM events WHERE owner = ?1 AND date >= ?2").bind(owner, since).all()).results || [];
+  const pins = new Set();
+  for (const r of rows) { let e; try { e = JSON.parse(r.data); } catch (x) { continue; } if (e.carrier === 'Canada Post') for (const t of e.tracking || []) { const k = String(t).toUpperCase().replace(/[^A-Z0-9]/g, ''); if (k.length >= 11 && k.length <= 20) pins.add(k); } }
+  return [...pins];
+}
+export async function refreshTracking(env, owner, force) {
+  if (!env.CP_KEY || !env.CP_SECRET) return 'no_keys';
+  const db = env.DB, map = (await getM(db, owner, 'cptrack')) || {}, now = Date.now();
+  const todo = (await cpPins(db, owner)).filter(p => { const t = map[p]; return force || !t || (!t.done && now - t.at > CP_EVERY); }).slice(0, CP_MAX);
+  let n = 0;
+  for (const pin of todo) {
+    try { const s = await cpLookup(env, pin); if (s) { const ev = cpEvent(pin, s, now); map[pin] = { at: now, done: ev.kind === 'delivered' || ev.kind === 'picked_up', ev }; n++; } else map[pin] = Object.assign({}, map[pin], { at: now }); }
+    catch (e) { if (/cp_token/.test(e.message)) break; }
+  }
+  for (const k in map) if (now - map[k].at > 60 * 864e5) delete map[k];
+  if (todo.length) await setM(db, owner, 'cptrack', map);
+  await setM(db, owner, 'cpcheck', now);
+  return 'checked ' + n;
+}
+async function trackEvents(db, owner) { const m = (await getM(db, owner, 'cptrack')) || {}; return Object.values(m).map(x => x.ev).filter(Boolean); }
+async function allTracking(env) { await ensure(env.DB); for (const o of await owners(env)) await refreshTracking(env, o).catch(() => {}); }
 
 export default {
   async email(message, env, ctx) {
@@ -349,15 +382,13 @@ export default {
     if (raw.length > 8000000) { message.setReject('Message too large'); return; }
     await readEmail(env, raw, message.from, message.to);
   },
-  async scheduled(event, env, ctx) { ctx.waitUntil((async () => { const rq = await env.DB.prepare("SELECT v FROM appmeta WHERE k = 'cpprobe_req'").first().catch(() => null); if (rq && env.CP_KEY) { await env.DB.prepare("DELETE FROM appmeta WHERE k = 'cpprobe_req'").run(); await cpProbe(env, String(rq.v).replace(/[^A-Za-z0-9]/g, '').slice(0, 30)).catch(e => env.DB.prepare("INSERT OR REPLACE INTO appmeta (k, v) VALUES ('cpprobe', ?1)").bind('error ' + String(e).slice(0, 300)).run()); } await allSummaries(env); })()); },
+  async scheduled(event, env, ctx) { ctx.waitUntil((async () => { await allTracking(env).catch(() => {}); await allSummaries(env); })()); },
   async fetch(request, env, ctx) {
     const url = new URL(request.url), p = url.pathname;
-    if (p === '/api/cpprobe') { const t = url.searchParams.get('t') || ''; if (!env.PROBE_TOKEN || t.length < 20 || t !== env.PROBE_TOKEN || !env.CP_KEY) return new Response('no', { status: 404 }); ctx.waitUntil(cpProbe(env, (url.searchParams.get('pin') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 30))); return new Response('started'); }
-    if (p.startsWith('/api/') && p !== '/api/health') return api(request, env, p.slice(5));
+    if (p.startsWith('/api/') && p !== '/api/health') return api(request, env, p.slice(5), ctx);
     if (p === '/admin') return request.method === 'POST' ? adminInstall(request, env) : res(ADMIN_PAGE, 'text/html; charset=utf-8');
     const app = await loadApp(env.DB);
     if (p === '/api/health') {
-      if (env.CP_KEY) ctx.waitUntil((async () => { const rq = await env.DB.prepare("DELETE FROM appmeta WHERE k = 'cpprobe_req' RETURNING v").first().catch(() => null); if (rq) await cpProbe(env, String(rq.v).replace(/[^A-Za-z0-9]/g, '').slice(0, 30)).catch(e => env.DB.prepare("INSERT OR REPLACE INTO appmeta (k, v) VALUES ('cpprobe', ?1)").bind('error ' + String(e).slice(0, 300)).run()); })());
       const g = await getMeta(env.DB, 'ghlast').catch(() => null);
       return res(JSON.stringify({ ok: !!app, app: 'parcelpulse', build: app ? app.build : null, label: app ? app.label : null, loader: LOADER, ai: !!env.AI, mailer: !!env.MAILER, key: !!env.APP_KEY, updater: g }, null, 2), 'application/json', { 'Cache-Control': 'no-store' });
     }

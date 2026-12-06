@@ -2,7 +2,7 @@
 import { Miniflare } from '../../tools/node_modules/miniflare/dist/src/index.js';
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url)), dist = path.join(here, '..', '..', 'dist');
-const wrapper = `import worker, { readEmail, buildSummary } from './worker.js';
+const wrapper = `import worker, { readEmail, buildSummary, cpKind, cpEvent } from './worker.js';
 let FAKE = null, SENT = [];
 const wrap = env => Object.assign({}, env, { AI: { run: async (m, o) => { if (FAKE === 'throw') throw new Error('ai down'); return { response: FAKE }; } }, MAILER: { send: async m => { SENT.push(m); } } });
 export default {
@@ -11,6 +11,7 @@ export default {
     if (u.pathname === '/t/ai') { FAKE = await req.json(); return new Response('ok'); }
     if (u.pathname === '/t/email') { const b = await req.arrayBuffer(); const r = await readEmail(wrap(env), new Uint8Array(b), u.searchParams.get('from'), 'parcels@shotpulse.app'); return new Response(r); }
     if (u.pathname === '/t/summary') { return Response.json(await buildSummary(wrap(env), u.searchParams.get('day'))); }
+    if (u.pathname === '/t/cp') { const d = ['Item in transit','Out for delivery','Delivered','Item delivered to your community mailbox','Notice card left indicating where item can be picked up','Item available for pickup at Post Office','Attempted delivery','Electronic information submitted by shipper','Item processed']; return Response.json({ kinds: d.map(cpKind), ev: cpEvent('7023210000123456', { expectedDeliveryDate: '2026-12-09', eventDateTime: '20261204:224227', eventDescription: 'Item in transit', eventLocation: 'KAMLOOPS,BC' }, Date.UTC(2026, 11, 6, 13)), del: cpEvent('7023210000123456', { expectedDeliveryDate: '2026-12-09', eventDateTime: '20261208:140000', eventDescription: 'Delivered', eventLocation: 'WINNIPEG,MB' }, Date.UTC(2026, 11, 8, 20)) }); }
     if (u.pathname === '/t/sent') { return Response.json(SENT.length); }
     return worker.fetch(req, wrap(env), ctx);
   }
@@ -28,8 +29,12 @@ try {
   await d1.exec("CREATE TABLE edits (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL)");
   await d1.prepare("INSERT INTO events VALUES ('v1old','2026-11-01T00:00:00Z',?1,1)").bind(JSON.stringify({ id: 'v1old', date: '2026-11-01T00:00:00Z', kind: 'shipped', store: 'Old Shop', orderNumber: 'OLD12345', relevant: true, tracking: [], items: [] })).run();
   await d1.prepare("INSERT INTO edits VALUES ('o:OLD12345', ?1, 1)").bind(JSON.stringify({ name: 'Kept nickname' })).run();
-  let r = await F('/api/health'); let j = await r.json(); ok(j.ok === false && j.loader === 'l8' && j.key === true, 'health before install');
+  let r = await F('/api/health'); let j = await r.json(); ok(j.ok === false && j.loader === 'l9' && j.key === true, 'health before install');
   r = await F('/'); ok((await r.text()).includes('Almost ready'), 'almost-ready page');
+  r = await F('/t/cp'); j = await r.json();
+  ok(JSON.stringify(j.kinds) === JSON.stringify(['in_transit','out_for_delivery','delivered','delivered','ready_for_pickup','ready_for_pickup','delayed','processing','in_transit']), 'Canada Post scan wording mapped: ' + j.kinds.join(','));
+  ok(j.ev.eta === '2026-12-09' && j.ev.carrier === 'Canada Post' && j.ev.tracking[0] === '7023210000123456' && j.ev.summary === 'Item in transit · Kamloops, BC (2026-12-04)', 'tracking becomes an update with the real date: ' + j.ev.summary);
+  ok(j.del.kind === 'delivered' && j.del.eventDate === '2026-12-08' && j.del.eta === null, 'delivered scan marks it delivered on the right day');
   // manual install
   const fd = new FormData(); fd.append('pw', 'nope'); fd.append('f', new Blob([fs.readFileSync(path.join(dist, 'app.json'))]), 'app.json');
   const formReq = async (f, ip) => { const q = new Request('http://x/admin', { method: 'POST', body: f }); return F('/admin', { method: 'POST', headers: { 'Content-Type': q.headers.get('content-type'), 'CF-Connecting-IP': ip }, body: await q.arrayBuffer() }); };

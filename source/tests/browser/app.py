@@ -70,6 +70,9 @@ try:
     r = pg.evaluate(f"fetch('/api/data',{{headers:{{'X-PP-Key':'{KEY}'}}}}).then(r=>r.json()).then(j=>j.events.some(e=>e.store==='Marketplace seller'))"); ok(r, 'manual package saved to the server')
     ok(not [e for e in errs if 'favicon' not in e], 'no page errors: ' + '; '.join(errs[:3]))
     # offline: changes wait, then sync
+    pg.evaluate("()=>{const e=Object.values(__PP.S.events).find(x=>(x.tracking||[]).includes('LX123456789CA'));const d=new Date(Date.now()+3*864e5).toISOString().slice(0,10);__PP.S.events['cp:LX123456789CA']={v:1,id:'cp:LX123456789CA',date:new Date().toISOString(),from:'canadapost.ca',fromName:'Canada Post tracking',subject:'Canada Post tracking',relevant:true,kind:'in_transit',carrier:'Canada Post',tracking:['LX123456789CA'],eta:d,items:[],category:'other',summary:'Item in transit · Kamloops, BC',parser:'carrier'};__PP.render()}"); pg.wait_for_timeout(300)
+    ok('from Canada Post tracking' in pg.inner_text('body'), 'real Canada Post date shown on the card')
+    pg.screenshot(path='/home/claude/pp/shots/cp_card.png')
     pg.click('[data-tab=all]'); pg.evaluate("()=>{Object.values(__PP.S.events).forEach(e=>{e.preview='Hi there\\nYour order shipped. Thank you!'});__PP.render()}"); pg.click('.card [data-open]>>nth=0'); pg.wait_for_timeout(300)
     ok(pg.locator('details.rd').count() >= 1, 'Read the email here is offered'); pg.locator('details.rd summary').first.click(); pg.wait_for_timeout(200)
     ok('Your order shipped' in pg.inner_text('details.rd pre'), 'email text shows inside the app')
