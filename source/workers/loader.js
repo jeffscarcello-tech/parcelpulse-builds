@@ -1,7 +1,7 @@
 // ParcelPulse site Worker (loader) — serves the app installed in D1 by parcelpulse-updater,
 // reads order and shipping emails that Gmail forwards to INBOX_ADDRESS, and keeps your orders.
 // Settings you might change are right here:
-const LOADER = 'l9';
+const LOADER = 'l10';
 const INBOX_ADDRESS = 'parcels@shotpulse.app';            // Gmail forwards order emails here (Cloudflare Email Routing → this Worker)
 const SUMMARY_FROM = 'parcels@shotpulse.app';             // morning email comes from here…
 const SUMMARY_HOUR = 6;                                   // morning email after this local hour (only when something is happening)
@@ -202,6 +202,8 @@ export async function readEmail(env, rawBytes, envelopeFrom, envelopeTo) {
     await logMail(db, owner, id, fromAddr, subject, 'forwarding confirmation saved');
     return 'confirmation';
   }
+  /* our own morning email, forwarded back by a Gmail filter: never read it as an order */
+  if (fromAddr === INBOX_ADDRESS || fromAddr === bareAddr(SUMMARY_FROM) || /^ParcelPulse:/i.test(subject)) { await logMail(db, 'me', 'p' + (await sha(mid)).slice(0, 20), fromAddr, subject, 'ignored: ParcelPulse\'s own email'); return 'own_mail'; }
   /* 2) only read mail that a set-up Gmail forwarded, and file it under that person */
   let owner = await ownerForForwarder(env, forwarder(envelopeFrom));
   if (!owner) { const fh = (mail.headers || []).find(h => /^x-forwarded-for$/i.test(h.key)); if (fh) for (const a of fh.value.toLowerCase().split(/[\s,]+/)) { owner = await ownerForForwarder(env, forwarder(a)); if (owner) break; } }
@@ -216,6 +218,16 @@ export async function readEmail(env, rawBytes, envelopeFrom, envelopeTo) {
   if (!raw) { raw = C.quickParse(msg); parser = 'basic'; }
   const ev = C.cleanEvent(raw, Object.assign({}, msg, { parser }));
   if (raw.relevant === false) ev.relevant = false;
+  /* an update email often skips the order number in the part the reader picked up: find it so it joins the order already in the app */
+  if (ev.relevant && !ev.orderNumber) {
+    const q = C.quickParse(msg); if (q && q.orderNumber) ev.orderNumber = String(q.orderNumber);
+    if (!ev.orderNumber) {
+      const since = new Date(Date.now() - 90 * 864e5).toISOString(), hay = (subject + '\n' + text).toUpperCase();
+      const known = (await db.prepare("SELECT DISTINCT json_extract(data,'$.orderNumber') o FROM events WHERE owner = ?1 AND date >= ?2 AND json_extract(data,'$.orderNumber') IS NOT NULL").bind(owner, since).all()).results || [];
+      const hit = known.map(r => String(r.o)).filter(o => o.replace(/\W/g, '').length >= 5 && hay.includes(o.toUpperCase())).sort((a, b) => b.length - a.length)[0];
+      if (hit) ev.orderNumber = hit;
+    }
+  }
   const pv = text.replace(/https?:\/\/\S+/g, '').replace(/[ \t\u00a0]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2500); if (pv) ev.preview = pv;
   await putEvent(db, ev, owner);
   await setM(db, owner, 'lastMail', Date.now());

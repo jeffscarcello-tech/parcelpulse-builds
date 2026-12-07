@@ -29,7 +29,7 @@ try {
   await d1.exec("CREATE TABLE edits (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL)");
   await d1.prepare("INSERT INTO events VALUES ('v1old','2026-11-01T00:00:00Z',?1,1)").bind(JSON.stringify({ id: 'v1old', date: '2026-11-01T00:00:00Z', kind: 'shipped', store: 'Old Shop', orderNumber: 'OLD12345', relevant: true, tracking: [], items: [] })).run();
   await d1.prepare("INSERT INTO edits VALUES ('o:OLD12345', ?1, 1)").bind(JSON.stringify({ name: 'Kept nickname' })).run();
-  let r = await F('/api/health'); let j = await r.json(); ok(j.ok === false && j.loader === 'l9' && j.key === true, 'health before install');
+  let r = await F('/api/health'); let j = await r.json(); ok(j.ok === false && j.loader === 'l10' && j.key === true, 'health before install');
   r = await F('/'); ok((await r.text()).includes('Almost ready'), 'almost-ready page');
   r = await F('/t/cp'); j = await r.json();
   ok(JSON.stringify(j.kinds) === JSON.stringify(['in_transit','out_for_delivery','delivered','delivered','ready_for_pickup','ready_for_pickup','delayed','processing','in_transit']), 'Canada Post scan wording mapped: ' + j.kinds.join(','));
@@ -70,6 +70,14 @@ try {
   ok((await em(raw1, 'pat.example+caf_=parcels=shotpulse.app@gmail.com')) === 'saved out_for_delivery', 'forwarded email read by AI');
   ok((await em(raw1, 'pat.example+caf_=parcels=shotpulse.app@gmail.com')) === 'duplicate', 'same email twice is ignored');
   ok((await em(mk('Spam <x@evil.test>', 'Your order shipped', 'buy now', { mid: 's1' }), 'x@evil.test')) === 'not_allowed', 'email not from your Gmail is ignored');
+  const FW = 'pat.example+caf_=parcels=shotpulse.app@gmail.com';
+  await F('/t/ai', { method: 'POST', body: JSON.stringify({ relevant: true, kind: 'shipped', store: 'Blue Loon Apparel', orderNumber: null, carrier: 'Canada Post', tracking: ['7310125099990001'], items: [], category: 'clothing', summary: 'Second box shipped' }) });
+  ok((await em(mk('Blue Loon Apparel <orders@blueloon.example>', 'Your order #650001 has shipped', 'A second box is on its way. Tracking 7310125099990001', { mid: 'phl2' }), FW)) === 'saved shipped', 'update email read');
+  await F('/t/ai', { method: 'POST', body: JSON.stringify({ relevant: true, kind: 'shipped', store: 'Blue Loon Apparel', orderNumber: null, carrier: 'Canada Post', tracking: ['7310125099990002'], items: [], category: 'clothing', summary: 'Third box' }) });
+  ok((await em(mk('Blue Loon Apparel <orders@blueloon.example>', 'Good news, more is coming', 'Reference: 650001. Tracking 7310125099990002', { mid: 'phl3' }), FW)) === 'saved shipped', 'update email without the word order read');
+  { const d = await (await F('/api/data', { headers: K })).json(); const evs = d.events.filter(e => (e.tracking || []).some(t => /^731012509999000[12]$/.test(t)));
+    ok(evs.length === 2 && evs.every(e => e.orderNumber === '650001'), 'update emails join the order already in the app: ' + evs.map(e => e.orderNumber).join(',')); }
+  ok((await em(mk('ParcelPulse <parcels@shotpulse.app>', 'ParcelPulse: 2 arrived yesterday', 'Blue Loon Apparel arrived', { mid: 'own1' }), FW)) === 'own_mail', 'ParcelPulse\'s own morning email is never read as an order');
   await F('/t/ai', { method: 'POST', body: JSON.stringify('throw') });
   ok((await em(mk('UPS <mcinfo@ups.com>', 'UPS Update: Package Scheduled for Delivery Tomorrow', '<p>From <b>BEST BUY</b></p><p>Estimated Delivery Sunday 12/06/2026</p><p>1Z999AA10123456784</p>', { mid: 'u1', html: true }), 'pat.example@gmail.com')) === 'saved shipped', 'AI down -> basic read of an HTML email');
   ok((await em(mk('Gmail Team <forwarding-noreply@google.com>', '(#123456789) Gmail Forwarding Confirmation - Receive Mail from pat.example@gmail.com', 'pat.example@gmail.com has requested to automatically forward mail.\nConfirmation code: 123456789\nTo allow, click: https://mail-settings.google.com/mail/vf-abc123-xyz', { mid: 'g1' }), 'forwarding-noreply@google.com')) === 'confirmation', 'Gmail confirmation saved');
