@@ -5,7 +5,7 @@ Order and delivery tracker. Gmail forwards order and shipping emails to parcels@
 ## Installed
 | Site | Address | App build | Loader | How to check |
 |---|---|---|---|---|
-| Test | https://parceltest.shotpulse.app | pp-20261207a (v1.8) | l10 | D1 `parcelpulsetest`: `SELECT k, v FROM appmeta WHERE k IN ('ghbuild','ghlast')`; `/api/health` |
+| Test | https://parceltest.shotpulse.app | pp-20261215a (v1.9) | l10 | D1 `parcelpulsetest`: `SELECT k, v FROM appmeta WHERE k IN ('ghbuild','ghlast')`; `/api/health` |
 | Live | not set up yet | — | — | — |
 
 ## Done
@@ -13,6 +13,8 @@ Order and delivery tracker. Gmail forwards order and shipping emails to parcels@
 - v1.1 + loader l2: **People**: the main link adds people (name + Gmail) in Settings and gets a private link for each; each person sees only their own orders, Gmail code and email log. Data rows have an `owner` (main = `me`); version-1 rows and edits moved to `me` automatically. Home-screen fix: the manifest link carries the phone key so the home-screen icon opens signed in.
 
 - v1.6 + loader l9: **Real Canada Post dates** from the Canada Post Developer Portal (production app with the Shipping Tracking product; key, secret and customer number are Worker secrets CP_KEY, CP_SECRET, CP_CUSTOMER). OAuth token from `/prod/devportal-portaildesdeveloppeurs/cpc-api-native-oauth-provider/oauth2/token` on api.canadapost-postescanada.ca (client_credentials, scope merchant); lookup `/tracking/v1/pins/{pin}/summaries`. Canada Post parcels from the last 45 days are checked at most every 2 hours (hourly timer, and when the app opens); results are stored per person and added to the app's data as updates with id `cp:<pin>`. Purolator and UPS still use our guess.
+
+- v1.9: **PostHog analytics** (project 818686, US Cloud). Snippet in `source/gen/posthog.html`, token and host in `source/posthog.json` (no file = no snippet). Pageviews, page leaves and clicks only; no session replay, all text and attributes masked, anonymous visitors (no profiles), and the `#k=` key stripped from every URL before an event is sent. Each event carries `app_build`. Test site only so far.
 
 ## How it works
 - **Emails in:** Gmail filter → forward to `parcels@shotpulse.app` → Cloudflare Email Routing → `parcelpulsetest` Worker `email()` → Workers AI reads it (basic reader if AI fails) → D1 `events`. Only mail forwarded from the Gmail address in the `FORWARDERS` secret is read. Gmail's "confirm forwarding" email is caught and its code shown in Settings.
@@ -39,4 +41,4 @@ Order and delivery tracker. Gmail forwards order and shipping emails to parcels@
 Edit `source/` (UI parts in `source/gen/`, then `python3 source/gen/make_index.py`), bump `source/version.json`, `python3 source/build.py`, run `node source/tests/server.test.mjs` and `python3 source/tests/browser/app.py`, copy `dist/app.json`, `dist/build.txt`, `dist/worker.js` to `test/`, push. Check `ghbuild` in D1. Worker changes: deploy from `appmeta.workercode` after checking `workersha` matches the tested file, keeping secrets.
 
 ## Next version numbers
-App: pp-20261206a (1.3). Loader: l3.
+App: pp-20261216a (2.0). Loader: l11.

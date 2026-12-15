@@ -9,6 +9,12 @@ assert "'" not in label and '"' not in label, 'no quotes in label'
 sub = lambda t: t.replace('__BUILD__', build).replace('__LABEL__', label)
 core = open(os.path.join(here, 'core.js')).read()
 html = sub(open(os.path.join(here, 'index.html')).read()).replace('__CORE__', core.replace('</script', '<\\/script'))
+ph_cfg = os.path.join(here, 'posthog.json')
+if os.path.exists(ph_cfg):   # analytics are optional: no config file, no snippet
+    ph = json.load(open(ph_cfg))
+    snippet = sub(open(os.path.join(here, 'gen', 'posthog.html')).read()).replace('__PH_TOKEN__', ph['token']).replace('__PH_HOST__', ph['host'])
+    assert html.count('</head>') == 1
+    html = html.replace('</head>', snippet + '</head>')
 sw = sub(open(os.path.join(here, 'sw.js')).read())
 svg = open(os.path.join(here, 'icon.svg')).read()
 def png(size, square=False):

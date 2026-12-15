@@ -18,6 +18,8 @@ def ok(c, m):
 FIXED = "(()=>{const T=new Date('2026-12-05T14:00:00').getTime();const D=Date;const off=T-D.now();class FD extends D{constructor(...a){if(a.length)super(...a);else super(D.now()+off)}static now(){return D.now()+off}};window.Date=FD;})();"
 def page(b, url, w, h, dark=False, key=True):
     ctx = b.new_context(viewport={'width': w, 'height': h}, color_scheme='dark' if dark else 'light', reduced_motion='reduce')
+    # PostHog's script is not reachable from the test machine: serve a stand-in that keeps the init options for checking
+    ctx.route('https://us-assets.i.posthog.com/**', lambda r: r.fulfill(status=200, content_type='application/javascript', body='window.__phInit=(window.posthog._i||[])[0];'))
     pg = ctx.new_page(); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
@@ -32,6 +34,12 @@ try:
     ctx, pg, errs = page(b, URL, 390, 844)
     ok(pg.evaluate('location.hash') == '', 'key removed from the address after opening the link')
     ok(pg.evaluate("localStorage.getItem('pp.key')") == json.dumps(KEY), 'key kept on this phone')
+    ph = pg.evaluate("""()=>{const i=window.__phInit;if(!i)return null;const o=i[1];
+      const ev=o.before_send({event:'$pageview',properties:{$current_url:'https://x.test/#k=SECRETKEY123456789',$referrer:'https://x.test/#k=SECRETKEY123456789'},$set_once:{$initial_current_url:'https://x.test/#k=SECRETKEY123456789'}});
+      return {host:o.api_host,replay:o.disable_session_recording,mask:o.mask_all_text,json:JSON.stringify(ev)}}""")
+    ok(ph is not None and ph['host'] == 'https://us.i.posthog.com', 'PostHog starts with the US host')
+    ok(ph is not None and ph['replay'] is True and ph['mask'] is True, 'PostHog: no session replay, text masked')
+    ok(ph is not None and 'SECRETKEY' not in ph['json'] and '#k=' not in ph['json'], 'PostHog events never carry the app key')
     head = pg.inner_text('#headBig'); ok('on the way' in head or 'today' in head, 'headline: ' + head)
     ok(pg.locator('.card').count() >= 3, 'order cards shown')
     ok(not pg.is_visible('#lock'), 'not locked')
