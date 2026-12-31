@@ -1,0 +1,8 @@
+/* what's new: the lines in the "new version" message (.wnl) and the card shown once after updating (.wn) */
+.wnl{list-style:disc;margin:0;padding:0 0 0 20px;font-size:15px;font-weight:500;line-height:1.35;text-align:left}
+.wnl li{margin:3px 0;padding:0;overflow-wrap:break-word}
+.wnb{flex-wrap:wrap}.wnb>.wnl{flex:1 0 100%;order:0;box-sizing:border-box}.wnb button{margin-left:auto}.wnb button~button{margin-left:0}
+.wn{position:fixed;z-index:9000;left:calc(12px + env(safe-area-inset-left,0px));right:calc(12px + env(safe-area-inset-right,0px));top:calc(10px + env(safe-area-inset-top,0px));max-width:440px;max-height:calc(100vh - 24px);overflow:auto;margin:0 auto;box-sizing:border-box;padding:14px 14px 12px 16px;border-radius:16px;border:1px solid var(--line);background:var(--card);color:var(--ink);box-shadow:0 10px 34px rgba(0,0,0,.38);font-size:16px;line-height:1.35;text-align:left}
+.wn>b{display:block;margin:0 0 6px;font-size:16px;font-weight:800}
+.wn>button{display:block;margin:10px 0 0 auto;min-width:88px;min-height:44px;padding:0 18px;border:0;border-radius:12px;background:var(--sun);color:#141838;font:inherit;font-weight:800;cursor:pointer}
+@media print{.wn{display:none!important}}

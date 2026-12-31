@@ -5,7 +5,7 @@ Order and delivery tracker. Gmail forwards order and shipping emails to parcels@
 ## Installed
 | Site | Address | App build | Loader | How to check |
 |---|---|---|---|---|
-| Test | https://parceltest.shotpulse.app | pp-20261215a (v1.9) | l10 | D1 `parcelpulsetest`: `SELECT k, v FROM appmeta WHERE k IN ('ghbuild','ghlast')`; `/api/health` |
+| Test | https://parceltest.shotpulse.app | pp-20261231a (v1.10: what's new list) | l10 | D1 `parcelpulsetest`: `SELECT k, v FROM appmeta WHERE k IN ('ghbuild','ghlast')`; `/api/health` |
 | Live | not set up yet | — | — | — |
 
 ## Done
@@ -40,5 +40,8 @@ Order and delivery tracker. Gmail forwards order and shipping emails to parcels@
 ## Release steps
 Edit `source/` (UI parts in `source/gen/`, then `python3 source/gen/make_index.py`), bump `source/version.json`, `python3 source/build.py`, run `node source/tests/server.test.mjs` and `python3 source/tests/browser/app.py`, copy `dist/app.json`, `dist/build.txt`, `dist/worker.js` to `test/`, push. Check `ghbuild` in D1. Worker changes: deploy from `appmeta.workercode` after checking `workersha` matches the tested file, keeping secrets.
 
+## What's new lines
+- **What's new** (Dec 31 2026): every new version needs an entry at the top of `source/news.json`: none to three short, plain lines on what users can now do or what is fixed. Behind-the-scenes changes: leave the list empty (`"t": []`). The build stops when the entry is missing. The lines show above Update now, and once after updating (`source/whatsnew.js`); new people see nothing. No server part: the build adds the lines to the end of `sw.js`, and an older page reads them there. Test: `node source/tests/browser/whatsnew.test.mjs`; the other tests switch the list off.
+
 ## Next version numbers
-App: pp-20261216a (2.0). Loader: l11.
+App: pp-<date><letter> (2.0). Loader: l11.

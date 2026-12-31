@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Builds dist/app.json + dist/build.txt (for the ParcelPulse auto-updater) and dist/worker.js (the site Worker)."""
 import json, base64, subprocess, os, re
+from whatsnew import whats_new
 here = os.path.dirname(os.path.abspath(__file__)); out = os.path.join(here, '..', 'dist'); os.makedirs(out, exist_ok=True)
 v = json.load(open(os.path.join(here, 'version.json')))
 build, label = v['build'], v['label']
@@ -16,6 +17,8 @@ if os.path.exists(ph_cfg):   # analytics are optional: no config file, no snippe
     assert html.count('</head>') == 1
     html = html.replace('</head>', snippet + '</head>')
 sw = sub(open(os.path.join(here, 'sw.js')).read())
+news_head, news_sw = whats_new(here, build, 'pp_lastbuild')   # the lines at Update now (news.json)
+html = html.replace('</head>', news_head + '</head>', 1); sw += news_sw
 svg = open(os.path.join(here, 'icon.svg')).read()
 def png(size, square=False):
     src = svg.replace('rx="112" ', '') if square else svg
