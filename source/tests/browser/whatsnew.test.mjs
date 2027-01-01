@@ -1,5 +1,5 @@
 // What's new, on the built app with real service workers. Build first, then: node whatsnew.test.mjs   (ONLY=390, 320, 844 or 1280 for one size; pictures in the temp folder)
-// Old page -> this version -> a made-up next version: the lines above Update now, the card once after updating, new people see nothing,
+// Old page -> this version -> a made-up next version: the lines above Update now, the card after updating only for somebody who did not read them there, new people see nothing,
 // nothing cut off, covered or hard to read, and the plain message when the site sends no lines.
 import http from 'node:http'; import https from 'node:https'; import fs from 'node:fs'; import { createRequire } from 'node:module'; import { execSync } from 'node:child_process';
 const req = createRequire(import.meta.url); let pw; try { pw = req('playwright'); } catch (e) { pw = req(execSync('npm root -g').toString().trim() + '/playwright'); } const { chromium } = pw;
@@ -40,7 +40,7 @@ for (const [w, H, theme] of sizes) { if (process.env.ONLY && process.env.ONLY !=
   cur = O; const ctx2 = await br.newContext({ viewport: { width: w, height: H }, colorScheme: theme, ignoreHTTPSErrors: true }), p = (await blk(ctx2), await ctx2.newPage()); p.on('pageerror', e => errs.push(e.message));
   await p.goto(url); await p.evaluate(s => { for (const k in s) localStorage.setItem(k, s[k]); }, seed); await p.reload(); await p.evaluate(() => navigator.serviceWorker.ready); await wait(1500); cur = N;
   const come = async () => { await wait(8300); await p.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); r && r.update().catch(() => {}); window.dispatchEvent(new Event('online')); }); };
-  await come(); is(await until(() => has(p)), S + ' old page offers the new version'); await p.evaluate(k => localStorage.removeItem(k), key);   // as on a version from before the list
+  await come(); is(await until(() => has(p)), S + ' old page offers the new version'); await wait(700); await p.evaluate(k => { localStorage.removeItem(k); localStorage.removeItem(k + '_told'); }, key);   // as on a version from before the list
   const tap = async () => { const b = (await btn(p)).asElement(); if (b) await b.evaluate(x => x.click()); };
   await tap(); is(await until(() => p.$('.wn')), S + ' list after the first update'); const list = JSON.parse(N.sw.match(/\/\*NEWS(\{.*\})NEWS\*\//)[1]).news.flatMap(n => n.t).slice(0, 3);
   is(JSON.stringify(await p.$$eval('.wn li', l => l.map(x => x.textContent))) === JSON.stringify(list), S + ' newest lines, ' + list.length); await p.screenshot({ path: `${out}/${app}-${w}-after.png` }); const f1 = await fits(p, '.wn'); is(!f1, S + ' card ' + f1);
@@ -48,7 +48,8 @@ for (const [w, H, theme] of sizes) { if (process.env.ONLY && process.env.ONLY !=
   // 3 the next version, two at once
   cur = N2; await come(); is(await until(() => p.$('.wnl')), S + ' lines above Update now'); await wait(500); is(await has(p), S + ' button there'); is(JSON.stringify(await p.$$eval('.wnl li', l => l.map(x => x.textContent))) === JSON.stringify(X.slice(0, 3)), S + ' three lines, newest first');
   await p.screenshot({ path: `${out}/${app}-${w}-banner.png` }); await p.evaluate(() => { let e = document.querySelector('.wnl').parentElement; while (e.parentElement !== document.body && !e.id && !/toast|upd/.test(e.className)) e = e.parentElement; e.setAttribute('data-wnhost', ''); }); const f2 = await fits(p, '[data-wnhost]'); is(!f2, S + ' banner ' + f2);
-  await tap(); is(await until(() => p.$('.wn')), S + ' list after updating'); is(JSON.stringify(await p.$$eval('.wn li', l => l.map(x => x.textContent))) === JSON.stringify(X.slice(0, 3)), S + ' same lines after');
+  await tap(); is(await until(() => p.evaluate(b => document.documentElement.innerHTML.includes(b), N2.build)), S + ' the new version runs'); await wait(3500); is(!(await p.$('.wn')) && !(await p.$('.wnl')), S + ' the list read above Update now does not come again');
+  cur = N; await come(); await wait(2500); is(!(await has(p)), S + ' the site still names the old version for a moment: not offered as new');
   await ctx2.close();
   // 4 a site that sends no lines: the plain message
   if (w === 390) { cur = N; const c3 = await br.newContext({ viewport: { width: w, height: H }, ignoreHTTPSErrors: true }), q = (await blk(c3), await c3.newPage()); await q.goto(url); await q.evaluate(([s, k, b]) => { for (const i in s) localStorage.setItem(i, s[i]); localStorage.setItem(k, b); }, [seed, key, N.build]); await q.reload(); await q.evaluate(() => navigator.serviceWorker.ready); await wait(1500); cur = quiet; await wait(8300); await q.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); r && r.update().catch(() => {}); window.dispatchEvent(new Event('online')); }); is(await until(() => has(q)), 'plain message without lines'); is(!(await q.$('.wnl')), 'no empty list'); await c3.close(); }
