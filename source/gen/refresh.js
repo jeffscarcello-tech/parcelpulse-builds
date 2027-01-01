@@ -58,7 +58,7 @@ let wipeArm=0;$("#wipeBtn").onclick=async()=>{if(Date.now()-wipeArm>4000){wipeAr
 
 /* ---- updates: the server says which build is current ---- */
 const APP_BUILD="__BUILD__",APP_LABEL="__LABEL__";
-let liveLabel="";async function liveBuild(){const r=await fetch("/api/health?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw new Error("server");const j=await r.json();liveLabel=j.label||"";return j.build}
+let liveLabel="";async function liveBuild(){const r=await fetch("/api/health?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw new Error("server");const j=await r.json();liveLabel=j.label||"";return WhatsNew.now(j.build)}
 const verName=(b,l)=>l?"version "+l:"the newest version";
 async function applyUpdate(b){ls.set("updTo",{b,at:Date.now()});try{const reg=await navigator.serviceWorker.getRegistration();if(reg)await Promise.race([reg.update(),new Promise(r=>setTimeout(r,4000))])}catch(e){}try{const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)))}catch(e){}location.reload()}
 $("#updCheck").onclick=async()=>{if(navigator.onLine===false){toast("Check for updates needs a connection");return}$("#updCheck").disabled=true;try{const b=await liveBuild();if(!b||b===APP_BUILD)toast("You have the latest version ("+APP_LABEL+")");else{toast("Updating to "+verName(b,liveLabel)+"…");applyUpdate(b)}}catch(e){toast("Could not check right now")}$("#updCheck").disabled=false};
